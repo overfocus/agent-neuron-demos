@@ -3,6 +3,8 @@
 //   npm run demo feed                                  both modes, 24 agents, 240 posts
 //   npm run demo feed -- --agents 100 --posts 400     the scale the problem is about
 //   npm run demo feed -- --mode feed                  one mode only (broadcast | feed)
+//   npm run watch feed -- --agents 120 --posts 600 --every 60 --mode feed
+//                                                     the swarm view in agent-neuron-viz
 //
 // Two outside ideas, put on the engine (agent-neuron decision 0028):
 //
@@ -36,7 +38,7 @@ export const meta = {
   name: 'feed',
   title: 'The feed: identical agents, one board, a personal feed each',
   about: 'Broadcast against a scored feed on the same board: what each agent is shown, how much work is done twice, what nobody picks up, and whether identical agents grow into specialists.',
-  variants: ['--agents <n>', '--posts <n>', '--mode <broadcast|feed|both>', '--k <n>', '--seed <n>'],
+  variants: ['--agents <n>', '--posts <n>', '--mode <broadcast|feed|both>', '--k <n>', '--seed <n>', '--every <ms>'],
 };
 
 function mulberry32(seed) {
@@ -146,10 +148,10 @@ async function runMode(mode, o, say) {
   const netFile = path.join(dir, `feed-${mode}.network.json`);
   fs.writeFileSync(netFile, JSON.stringify(file, null, 2));
   const inputs = path.join(dir, 'posts.jsonl');
-  fs.writeFileSync(inputs, posts({ count: o.posts, seed: o.seed }).map((p) => JSON.stringify(p)).join('\n') + '\n');
+  fs.writeFileSync(inputs, posts({ count: o.posts, seed: o.seed, every: o.every }).map((p) => JSON.stringify(p)).join('\n') + '\n');
   say(`${mode}: ${o.agents} agents, ${o.posts} posts${mode === 'feed' ? `, k ${o.k} + ${o.explore} at random` : ''} ...`);
   const started = Date.now();
-  const run = startRun({ name: 'feed', title: `${meta.title} (${mode})`, dir, network: netFile, inputs });
+  const run = startRun({ name: 'feed', title: `${mode}: ${o.agents} agents`, dir, network: netFile, inputs, swarm: { hub: 'board', key: 'topic', keys: TOPICS } });
   const { code } = await run.done;
   const trace = JSON.parse(fs.readFileSync(run.files.trace, 'utf8'));
   return { mode, code, seconds: (Date.now() - started) / 1000, ...summarize(trace, ids) };
@@ -164,6 +166,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
     k: Number(flag(flags, 'k', 3)),
     explore: Number(flag(flags, 'explore', 1)),
     seed: Number(flag(flags, 'seed', 7)),
+    every: Number(flag(flags, 'every', 25)),
   };
   const mode = flag(flags, 'mode', 'both');
   const modes = mode === 'both' ? ['broadcast', 'feed'] : [mode];
