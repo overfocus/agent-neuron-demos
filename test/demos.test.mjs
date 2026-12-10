@@ -97,3 +97,18 @@ test('colony: ants forage without a scheduler, and the eager ones do more of it'
   assert.ok(r.drops.some((d) => d.id.startsWith('drop-')), 'no drop in the schedule');
   assert.ok('wasted' in r && Array.isArray(r.empties), 'the dry report is missing');
 });
+
+test('feed: a scored feed shows each agent k + 1 posts in n, wastes less work, and identical agents specialise', async () => {
+  const r = await run('feed', { flags: ['--agents', '12', '--posts', '120'] });
+  assert.equal(r.code, 0);
+  const { broadcast: b, feed: f } = r;
+  // Exact, whatever the timing: broadcast shows every post to every agent; the
+  // feed names k + 1 agents per post (3 by record, 1 at random).
+  assert.equal(b.deliveries, 120 * 12);
+  assert.equal(f.deliveries, 120 * 4);
+  // What the demo promises, with room for live timing (the agents are real
+  // processes and their notes reach the board when they land).
+  assert.ok(f.duplicates * 2 < b.duplicates, `duplicates: feed ${f.duplicates}, broadcast ${b.duplicates}`);
+  assert.ok(f.missed <= 0.15 * f.posts, `the feed missed ${f.missed} of ${f.posts}`);
+  assert.ok(f.meanTopShare > b.meanTopShare + 0.08, `top-topic share: feed ${f.meanTopShare}, broadcast ${b.meanTopShare}`);
+});
