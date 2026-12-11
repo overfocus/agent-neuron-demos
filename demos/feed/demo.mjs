@@ -15,7 +15,8 @@
 // - Agents that start identical can grow into specialists through what they
 //   happen to do, leaving notes on a shared board as they go.
 //
-// Here every agent is the same program (a run neuron) with its own notebook.
+// Here every agent is the same program (a serve neuron: one process each for the
+// whole run) with its own notebook.
 // The board is one serve neuron. In broadcast mode its answer names no `to`, so
 // every post goes along every link. In feed mode it keeps a record of who left
 // notes on which topic and names, in the answer's `to`, the k agents with the
@@ -75,9 +76,8 @@ export function network({ mode, agents, k, explore, seed, notebooks }) {
         ...ids.map((id) => ({
           id,
           description: 'An agent: takes a post up (a note back to the board) or lets it pass. All agents are the same program.',
-          run: ['node', N('agent.mjs'), id, notebooks],
+          serve: ['node', N('agent.mjs'), id, notebooks],
           maxHops: 2,
-          maxInflight: 1,
           may: { read: [HERE, notebooks], write: [notebooks] },
         })),
       ],
