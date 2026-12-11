@@ -2,6 +2,8 @@
 // promises asserted. Needs the agent-neuron checkout next to this repo (or
 // AGENT_NEURON_ROOT); the engine is built when missing.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { test } from 'node:test';
 
 const quiet = () => {};
@@ -111,4 +113,10 @@ test('feed: a scored feed shows each agent k + 1 posts in n, wastes less work, a
   assert.ok(f.duplicates * 2 < b.duplicates, `duplicates: feed ${f.duplicates}, broadcast ${b.duplicates}`);
   assert.ok(f.missed <= 0.15 * f.posts, `the feed missed ${f.missed} of ${f.posts}`);
   assert.ok(f.meanTopShare > b.meanTopShare + 0.08, `top-topic share: feed ${f.meanTopShare}, broadcast ${b.meanTopShare}`);
+  // Every take carries the numbers it was decided by, and they agree with the rule: roll under chance.
+  const { RUNS } = await import('../lib/engine.mjs');
+  const trace = JSON.parse(fs.readFileSync(path.join(RUNS, 'feed-feed', 'trace.json'), 'utf8'));
+  const notes = trace.events.filter((e) => e.type === 'answer' && e.payload?.data?.note).map((e) => e.payload.data);
+  assert.ok(notes.length > 0);
+  for (const n of notes) assert.ok(n.roll < n.chance && n.chance <= 0.95 && n.share > 0, `a take that breaks the rule: ${JSON.stringify(n)}`);
 });

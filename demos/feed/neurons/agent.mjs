@@ -9,7 +9,9 @@
 // notebooks can be read afterwards. An agent takes a post up with a chance that
 // grows with its share of experience in that topic, so whatever it happens to
 // do early it gets better at, and keeps doing. Taking a post up is leaving a
-// note: the answer goes back to the board. Declining is a quiet reply.
+// note: the answer goes back to the board, with the numbers it decided by
+// (share, chance and roll, rounded), so a viewer can show why. Declining is a
+// quiet reply.
 //
 // The chance is drawn from a hash of (agent, post), not from Math.random, so the
 // same notebook and the same post always decide the same way.
@@ -36,10 +38,12 @@ function decide(post) {
   // FNV-1a of "<agent>|<post>", as a number in [0, 1).
   let h = 0x811c9dc5;
   for (const c of `${id}|${post.id}`) h = Math.imul(h ^ c.charCodeAt(0), 0x01000193);
-  const take = (h >>> 0) / 4294967296 < chance;
+  const roll = (h >>> 0) / 4294967296;
+  const take = roll < chance;
   if (take) book.taken[post.topic] = (book.taken[post.topic] ?? 0) + 1;
   fs.writeFileSync(file, JSON.stringify(book));
-  return take;
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  return take ? { share: r3(share), chance: r3(chance), roll: r3(roll) } : null;
 }
 
 let hello = false;
@@ -53,6 +57,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.type === 'cancel') return send({ type: 'quiet', re: m.re });
   if (m.type !== 'signal') return;
   const post = m.payload;
-  if (decide(post)) send({ type: 'answer', re: m.re, payload: { note: true, agent: id, post: post.id, topic: post.topic } });
+  const why = decide(post);
+  if (why) send({ type: 'answer', re: m.re, payload: { note: true, agent: id, post: post.id, topic: post.topic, ...why } });
   else send({ type: 'quiet', re: m.re });
 });
