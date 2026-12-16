@@ -1,0 +1,442 @@
+// The drone swarm, drawn in 3D: a run's frames, played back with an orbit
+// camera. Plain canvas, no libraries. The page that holds it (player.html,
+// written by demo.mjs) sets `RUN` before this script:
+//   RUN = { n, tick, frames: [{ t, formation, settled, minSep, reports, pos, col?, cam? }] }
+// `cam` is the camera drone's report ({eye, look, fov}): the "camera" view
+// looks through it, and the other views draw it.
+// `pos` is base64 Int16, six a drone: x, y, z in decimetres, then yaw, pitch,
+// roll in milliradians. `col` is base64 Uint8, three a drone, on the frames
+// where the colours change.
+//
+// Axes as in shapes.mjs: x right, y away from the audience, z up. A drone is
+// drawn as a quadcopter in its own frame (x forward, y left, z up), turned by
+// yaw, then pitch (nose up), then roll (right wing down), with its light
+// glowing under it. Far away, a drone is its light alone.
+/* global RUN */
+(() => {
+  const canvas = document.getElementById('c');
+  const g = canvas.getContext('2d');
+  const $ = (id) => document.getElementById(id);
+  const n = RUN.n;
+
+  // Frames: positions and attitudes decoded once; colours carried forward.
+  const dec16 = (s) => {
+    const b = atob(s);
+    const u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return new Int16Array(u.buffer);
+  };
+  const dec8 = (s) => {
+    const b = atob(s);
+    const u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u;
+  };
+  const F = RUN.frames;
+  const P = F.map((f) => dec16(f.pos));
+  const C = [];
+  let colNow = new Uint8Array(3 * n).fill(255);
+  for (const f of F) {
+    if (f.col) colNow = dec8(f.col);
+    C.push(colNow);
+  }
+  // Where the colours last changed, to blend from the colours before over FADE frames.
+  const FADE = Math.max(1, Math.round(800 / RUN.tick));
+  const changedAt = [];
+  let last = 0;
+  F.forEach((f, k) => {
+    if (f.col && k > 0) last = k;
+    changedAt.push(last);
+  });
+
+  // The scene's middle and size, from the drones in the air (the pad behind
+  // the show is not what to frame).
+  let lo = [Infinity, Infinity, Infinity];
+  let hi = [-Infinity, -Infinity, -Infinity];
+  for (const p of P)
+    for (let i = 0; i < n; i++) {
+      if (p[6 * i + 2] < 50) continue; // under 5 m
+      for (let a = 0; a < 3; a++) {
+        lo[a] = Math.min(lo[a], p[6 * i + a] / 10);
+        hi[a] = Math.max(hi[a], p[6 * i + a] / 10);
+      }
+    }
+  if (!Number.isFinite(lo[0])) [lo, hi] = [[-20, -20, 0], [20, 20, 20]];
+  // Each frame's own: the camera follows the formation in the air (auto).
+  const fit = P.map((p) => {
+    const l = [Infinity, Infinity, Infinity];
+    const h = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < n; i++) {
+      if (p[6 * i + 2] < 50) continue;
+      for (let a = 0; a < 3; a++) {
+        l[a] = Math.min(l[a], p[6 * i + a] / 10);
+        h[a] = Math.max(h[a], p[6 * i + a] / 10);
+      }
+    }
+    if (!Number.isFinite(l[0])) return null;
+    return { mid: [(l[0] + h[0]) / 2, (l[1] + h[1]) / 2, (l[2] + h[2]) / 2], size: Math.max(30, h[0] - l[0], h[1] - l[1], h[2] - l[2]) };
+  });
+  let mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, Math.max(10, (lo[2] + hi[2]) / 2)];
+  let size = Math.max(30, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+
+  // The camera: an orbit about `mid`.
+  // `auto`: the distance follows the formation's size (DIST times it) until you zoom.
+  const DIST = 1.15;
+  const cam = { yaw: -Math.PI / 2, pitch: 0.12, dist: size * DIST, spin: false, auto: true };
+  const views = {
+    audience: () => Object.assign(cam, { drone: false, yaw: -Math.PI / 2, pitch: 0.12, spin: false, auto: true }),
+    side: () => Object.assign(cam, { drone: false, yaw: 0, pitch: 0.12, spin: false, auto: true }),
+    top: () => Object.assign(cam, { drone: false, yaw: -Math.PI / 2, pitch: 1.45, spin: false, auto: true }),
+    orbit: () => Object.assign(cam, { drone: false, pitch: 0.3, spin: true, auto: true }),
+    camera: () => Object.assign(cam, { drone: true, spin: false }),
+    fit: () => Object.assign(cam, { drone: false, auto: true }),
+  };
+
+  let W = 0;
+  let H = 0;
+  let focal = 1;
+  let eye = [0, 0, 0];
+  let basis = null;
+  const hasDrone = F.some((f) => f.cam);
+  /** The camera drone's pose at playback position k + a, or null. */
+  function droneCam(k, a) {
+    const c0 = F[k].cam;
+    const c1 = F[Math.min(F.length - 1, k + 1)].cam ?? c0;
+    if (!c0) return null;
+    const l = (u, v) => u.map((c, j) => c + (v[j] - c) * a);
+    return { eye: l(c0.eye, c1.eye), look: l(c0.look, c1.look), fov: c0.fov + (c1.fov - c0.fov) * a };
+  }
+  function setCamera(k, a) {
+    const dc = cam.drone ? droneCam(k, a) : null;
+    let look = mid;
+    let fov = 50;
+    if (dc) {
+      eye = dc.eye;
+      look = dc.look;
+      fov = dc.fov;
+    } else {
+      const cp = Math.cos(cam.pitch);
+      eye = [mid[0] + cam.dist * cp * Math.cos(cam.yaw), mid[1] + cam.dist * cp * Math.sin(cam.yaw), mid[2] + cam.dist * Math.sin(cam.pitch)];
+    }
+    const f = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
+    const fl = Math.hypot(...f);
+    const fw = f.map((c) => c / fl);
+    let r = [fw[1], -fw[0], 0];
+    const rl = Math.hypot(...r) || 1;
+    r = r.map((c) => c / rl);
+    const u = [r[1] * fw[2] - r[2] * fw[1], r[2] * fw[0] - r[0] * fw[2], r[0] * fw[1] - r[1] * fw[0]];
+    basis = { fw, r, u };
+    focal = H / (2 * Math.tan((fov * Math.PI) / 360));
+  }
+  /** World point to [sx, sy, depth], or null behind the camera. */
+  function project(x, y, z) {
+    const d = [x - eye[0], y - eye[1], z - eye[2]];
+    const depth = d[0] * basis.fw[0] + d[1] * basis.fw[1] + d[2] * basis.fw[2];
+    if (depth < 1) return null;
+    const sx = d[0] * basis.r[0] + d[1] * basis.r[1] + d[2] * basis.r[2];
+    const sy = d[0] * basis.u[0] + d[1] * basis.u[1] + d[2] * basis.u[2];
+    return [W / 2 + (sx / depth) * focal, H / 2 - (sy / depth) * focal, depth];
+  }
+
+  // A quadcopter in its own frame (metres, before the size slider).
+  const ARM = 0.35;
+  const ROTOR = 0.2;
+  const ROTOR_PTS = Array.from({ length: 10 }, (_, k) => [Math.cos((k / 10) * 2 * Math.PI) * ROTOR, Math.sin((k / 10) * 2 * Math.PI) * ROTOR]);
+  const ARMS = [
+    [ARM, ARM],
+    [ARM, -ARM],
+    [-ARM, -ARM],
+    [-ARM, ARM],
+  ];
+  /** Body point to world, turned by yaw, pitch (nose up), roll (right wing down). */
+  function turn(b, yaw, pitch, roll) {
+    let [x, y, z] = b;
+    // roll about x
+    let c = Math.cos(roll);
+    let s = Math.sin(roll);
+    [y, z] = [y * c - z * s, y * s + z * c];
+    // pitch about y, nose up for a positive pitch
+    c = Math.cos(-pitch);
+    s = Math.sin(-pitch);
+    [x, z] = [x * c + z * s, -x * s + z * c];
+    // yaw about z
+    c = Math.cos(yaw);
+    s = Math.sin(yaw);
+    return [x * c - y * s, x * s + y * c, z];
+  }
+
+  let tau = 0; // playback position, in frames
+  let playing = true;
+  let speed = 1;
+  let scale = Number($('size').value);
+
+  function sample(k0, a, i) {
+    const p0 = P[k0];
+    const p1 = P[Math.min(P.length - 1, k0 + 1)];
+    const at = (p, j) => p[6 * i + j];
+    const lerp = (j) => (at(p0, j) + (at(p1, j) - at(p0, j)) * a) / (j < 3 ? 10 : 1000);
+    const ang = (j) => {
+      const u = at(p0, j) / 1000;
+      const v = at(p1, j) / 1000;
+      return u + Math.atan2(Math.sin(v - u), Math.cos(v - u)) * a;
+    };
+    return [lerp(0), lerp(1), lerp(2), ang(3), ang(4), ang(5)];
+  }
+  function colourOf(k, i) {
+    const c = C[k];
+    const since = k - changedAt[k];
+    if (changedAt[k] === 0 || since >= FADE) return [c[3 * i], c[3 * i + 1], c[3 * i + 2]];
+    const b = C[Math.max(0, changedAt[k] - 1)];
+    const w = since / FADE;
+    return [0, 1, 2].map((j) => Math.round(b[3 * i + j] + (c[3 * i + j] - b[3 * i + j]) * w));
+  }
+
+  function drawGround() {
+    const step = size > 300 ? 20 : 10;
+    const ext = Math.ceil((size * 0.9) / step) * step;
+    g.strokeStyle = 'rgba(120,150,200,0.13)';
+    g.lineWidth = 1;
+    for (let v = -ext; v <= ext; v += step) {
+      for (const [a, b] of [
+        [
+          [mid[0] + v, mid[1] - ext, 0],
+          [mid[0] + v, mid[1] + ext, 0],
+        ],
+        [
+          [mid[0] - ext, mid[1] + v, 0],
+          [mid[0] + ext, mid[1] + v, 0],
+        ],
+      ]) {
+        const p = project(...a);
+        const q = project(...b);
+        if (!p || !q) continue;
+        g.beginPath();
+        g.moveTo(p[0], p[1]);
+        g.lineTo(q[0], q[1]);
+        g.stroke();
+      }
+    }
+  }
+
+  function draw() {
+    const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
+    const a = Math.min(1, tau - k);
+    const sky = g.createLinearGradient(0, 0, 0, H);
+    sky.addColorStop(0, '#05070d');
+    sky.addColorStop(1, '#101726');
+    g.fillStyle = sky;
+    g.fillRect(0, 0, W, H);
+    setCamera(k, a);
+    drawGround();
+
+    const list = [];
+    for (let i = 0; i < n; i++) {
+      const s = sample(k, a, i);
+      const p = project(s[0], s[1], s[2]);
+      if (p) list.push({ i, s, p });
+    }
+    list.sort((u, v) => v.p[2] - u.p[2]);
+    for (const { i, s, p } of list) {
+      const [x, y, z, yaw, pitch, roll] = s;
+      const px = focal / p[2]; // pixels per metre here
+      const col = colourOf(k, i);
+      const rgb = `${col[0]},${col[1]},${col[2]}`;
+      const dark = col[0] + col[1] + col[2] === 0;
+      // The light: a glow, added to what is behind it.
+      if (!dark) {
+        const r = Math.max(2.5, px * scale * 1.1);
+        g.globalCompositeOperation = 'lighter';
+        const glow = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
+        glow.addColorStop(0, `rgba(${rgb},0.95)`);
+        glow.addColorStop(0.35, `rgba(${rgb},0.35)`);
+        glow.addColorStop(1, `rgba(${rgb},0)`);
+        g.fillStyle = glow;
+        g.fillRect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+        g.globalCompositeOperation = 'source-over';
+      }
+      // Near enough: the airframe, turned.
+      if (px * scale * ARM < 3) continue;
+      const w = (b) => {
+        const t = turn(
+          b.map((c) => c * scale),
+          yaw,
+          pitch,
+          roll,
+        );
+        return project(x + t[0], y + t[1], z + t[2]);
+      };
+      const hub = w([0, 0, 0.05]);
+      g.lineWidth = Math.max(1, px * scale * 0.06);
+      g.strokeStyle = 'rgba(205,215,235,0.9)';
+      for (const [ax, ay] of ARMS) {
+        const tip = w([ax, ay, 0.05]);
+        if (!hub || !tip) continue;
+        g.beginPath();
+        g.moveTo(hub[0], hub[1]);
+        g.lineTo(tip[0], tip[1]);
+        g.stroke();
+        // The rotor disc about the arm's tip.
+        g.beginPath();
+        ROTOR_PTS.forEach(([rx, ry], m) => {
+          const q = w([ax + rx, ay + ry, 0.08]);
+          if (!q) return;
+          if (m === 0) g.moveTo(q[0], q[1]);
+          else g.lineTo(q[0], q[1]);
+        });
+        g.closePath();
+        g.fillStyle = 'rgba(150,170,200,0.18)';
+        g.fill();
+        g.stroke();
+      }
+      // The nose: a mark from the hub forward, in the light's colour.
+      const nose = w([ARM * 1.3, 0, 0.05]);
+      if (hub && nose) {
+        g.strokeStyle = dark ? 'rgba(220,220,220,0.8)' : `rgb(${rgb})`;
+        g.lineWidth = Math.max(1.5, px * scale * 0.1);
+        g.beginPath();
+        g.moveTo(hub[0], hub[1]);
+        g.lineTo(nose[0], nose[1]);
+        g.stroke();
+      }
+    }
+
+    // The camera drone, when it is not the one looking: a red body and its line of sight.
+    const dc = !cam.drone && droneCam(k, a);
+    if (dc) {
+      const p = project(...dc.eye);
+      const q = project(...dc.eye.map((c, j) => c + (dc.look[j] - c) * Math.min(1, 12 / Math.hypot(...dc.look.map((v, m) => v - dc.eye[m])))));
+      if (p) {
+        g.fillStyle = '#ff4d5a';
+        g.beginPath();
+        g.arc(p[0], p[1], Math.max(3, (focal / p[2]) * scale * 0.5), 0, 2 * Math.PI);
+        g.fill();
+        if (q) {
+          g.strokeStyle = 'rgba(255,77,90,0.8)';
+          g.lineWidth = 1.5;
+          g.beginPath();
+          g.moveTo(p[0], p[1]);
+          g.lineTo(q[0], q[1]);
+          g.stroke();
+        }
+      }
+    }
+
+    const f = F[k];
+    $('name').textContent = f.formation;
+    $('info').textContent = `t ${((f.t * RUN.tick) / 1000).toFixed(1)}s   settled ${Math.round(f.settled * 100)}%   closest ${
+      f.minSep == null ? '-' : `${f.minSep.toFixed(2)} m`
+    }   reports ${f.reports}/${n}`;
+    $('seek').value = String(k);
+  }
+
+  // Timeline: a band per formation under the slider.
+  const bands = $('bands');
+  F.forEach((f, k) => {
+    if (k === 0 || F[k - 1].formation !== f.formation) {
+      const end = F.findIndex((h, j) => j > k && h.formation !== f.formation);
+      const b = document.createElement('div');
+      b.className = 'band';
+      b.style.left = `${(k / F.length) * 100}%`;
+      b.style.width = `${(((end < 0 ? F.length : end) - k) / F.length) * 100}%`;
+      b.textContent = f.formation;
+      b.onclick = () => {
+        tau = k;
+      };
+      bands.appendChild(b);
+    }
+  });
+  $('seek').max = String(F.length - 1);
+  $('seek').oninput = (e) => {
+    tau = Number(e.target.value);
+  };
+  $('play').onclick = () => {
+    playing = !playing;
+    $('play').textContent = playing ? 'pause' : 'play';
+  };
+  $('speed').onchange = (e) => {
+    speed = Number(e.target.value);
+  };
+  $('size').oninput = (e) => {
+    scale = Number(e.target.value);
+  };
+  for (const v of Object.keys(views)) if ($(`v-${v}`)) $(`v-${v}`).onclick = views[v];
+  if (!hasDrone) $('v-camera').style.display = 'none';
+  else views.camera();
+
+  // Drag to orbit, wheel to come nearer.
+  let drag = null;
+  canvas.onpointerdown = (e) => {
+    drag = [e.clientX, e.clientY];
+    cam.spin = false;
+    cam.drone = false;
+    canvas.setPointerCapture(e.pointerId);
+  };
+  canvas.onpointermove = (e) => {
+    if (!drag) return;
+    cam.yaw -= (e.clientX - drag[0]) * 0.005;
+    cam.pitch = Math.max(-0.05, Math.min(1.5, cam.pitch + (e.clientY - drag[1]) * 0.005));
+    drag = [e.clientX, e.clientY];
+  };
+  canvas.onpointerup = () => {
+    drag = null;
+  };
+  canvas.onwheel = (e) => {
+    e.preventDefault();
+    cam.auto = false;
+    cam.drone = false;
+    cam.dist = Math.max(5, Math.min(size * 8, cam.dist * Math.exp(e.deltaY * 0.001)));
+  };
+  addEventListener('keydown', (e) => {
+    if (e.key === ' ') $('play').click();
+    if (e.key === 'ArrowRight') tau = Math.min(F.length - 1, Math.floor(tau) + 1);
+    if (e.key === 'ArrowLeft') tau = Math.max(0, Math.floor(tau) - 1);
+  });
+
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    W = canvas.width = Math.round(r.width * devicePixelRatio);
+    H = canvas.height = Math.round(r.height * devicePixelRatio);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  // A link can open at a moment and a view: #t=<seconds>&view=<audience|side|top|orbit>&size=<n>&paused
+  const want = new URLSearchParams(location.hash.slice(1));
+  if (want.has('t')) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000) / RUN.tick));
+  {
+    // Open already framed on that moment's formation.
+    const f = fit[Math.floor(tau)] ?? fit.find(Boolean);
+    if (f) {
+      mid = f.mid.slice();
+      size = f.size;
+      cam.dist = size * DIST;
+    }
+  }
+  if (views[want.get('view')]) views[want.get('view')]();
+  else if (want.has('view')) console.warn(`no view '${want.get('view')}'`);
+  if (want.has('size')) $('size').value = String((scale = Number(want.get('size'))));
+  if (want.has('paused')) $('play').click();
+
+  let then = performance.now();
+  function loop(now) {
+    // A frame's time can come before the one the page started with.
+    const dt = Math.max(0, Math.min(0.25, (now - then) / 1000));
+    then = now;
+    if (playing) {
+      tau += (dt * 1000 * speed) / RUN.tick;
+      if (tau >= F.length - 1) tau = 0;
+    }
+    if (cam.spin) cam.yaw += dt * 0.12;
+    // Ease the camera toward the formation in the air now.
+    const f = fit[Math.max(0, Math.min(fit.length - 1, Math.floor(tau)))];
+    if (f && cam.auto) {
+      const e = Math.min(1, dt * 1.5);
+      mid = mid.map((c, a) => c + (f.mid[a] - c) * e);
+      size += (f.size - size) * e;
+      cam.dist = size * DIST * (cam.spin ? 1.15 : 1);
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();

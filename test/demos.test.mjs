@@ -121,13 +121,27 @@ test('feed: a scored feed shows each agent k + 1 posts in n, wastes less work, a
   for (const n of notes) assert.ok(n.roll < n.chance && n.chance <= 0.95 && n.share > 0, `a take that breaks the rule: ${JSON.stringify(n)}`);
 });
 
-test('swarm: drones fly a program of formations, settle, keep clear, and every call lands', async () => {
-  const r = await run('swarm', { flags: ['--drones', '30', '--program', 'disc:8,grid:8'] });
+test('swarm: drones fly a program of 3D formations, settle, keep clear, turn to their heading, and every call lands', async () => {
+  const r = await run('swarm', { flags: ['--drones', '30', '--program', 'sphere:12,text=HI:14'] });
   assert.equal(r.code, 0);
   assert.equal(r.failures, 0, `failed calls: ${JSON.stringify(r.failed)}`);
   // Every drone answered every tick but the first (the pad has no view yet).
   assert.ok(r.meanReported > 0.95, `reports per tick: ${r.meanReported}`);
   for (const row of r.rows) assert.ok(row.endSettled >= 0.9, `${row.formation} ended ${row.endSettled} settled`);
   assert.ok(r.pace < 1.2, `the clock ran at ${r.pace}x`);
-  assert.ok(fs.existsSync(r.files.html));
+  // At the end of the text every lit drone faces the audience (yaw -pi/2), within 0.1 rad.
+  const last = r.frames.at(-1);
+  const raw = Buffer.from(last.pos, 'base64');
+  const pos = new Int16Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+  const col = Buffer.from(r.frames.findLast((f) => f.col).col, 'base64');
+  let lit = 0;
+  for (let i = 0; i < 30; i++) {
+    if (col[3 * i] + col[3 * i + 1] + col[3 * i + 2] === 0) continue;
+    lit += 1;
+    assert.ok(Math.abs(pos[6 * i + 3] / 1000 + Math.PI / 2) < 0.1, `drone ${i} yaw ${pos[6 * i + 3] / 1000}`);
+    assert.ok(pos[6 * i + 2] / 10 > 20, `drone ${i} is in the air`);
+  }
+  assert.ok(lit >= 20, `lit drones: ${lit}`);
+  const html = fs.readFileSync(r.files.html, 'utf8');
+  assert.ok(html.includes('const RUN=') && html.includes('function turn('), 'the player holds the frames and the viewer');
 });
