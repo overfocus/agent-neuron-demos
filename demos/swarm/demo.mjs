@@ -30,6 +30,7 @@
 // trace also copies the world's 1000-id `to` into every call's error event.
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
@@ -244,8 +245,9 @@ export async function main({ say = console.log, flags = [] } = {}) {
       .map((l) => JSON.parse(l));
     const s = summarize(fr, show, o);
     // Calls that failed (timeouts, refused connections), read off the live stream.
+    // Line by line: at a thousand drones the stream can pass a string's limit.
     const failed = {};
-    for (const l of fs.readFileSync(run.files.stream, 'utf8').split('\n')) {
+    for await (const l of readline.createInterface({ input: fs.createReadStream(run.files.stream) })) {
       if (!l.includes('"error"')) continue;
       const e = JSON.parse(l);
       if (e.type === 'error') failed[e.code] = (failed[e.code] ?? 0) + 1;
@@ -262,9 +264,9 @@ export async function main({ say = console.log, flags = [] } = {}) {
       );
     say('');
     say(`ticks ${s.ticks}; drone reports per tick ${Math.round(s.meanReported * 100)}% on average, ${Math.round(s.worstReported * 100)}% at worst; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
-    say(`${host.stats.calls} drone calls in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
+    say(`${host.stats.calls} drone calls on ${host.stats.connections} connections in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
     say('(90% in: seconds until nine drones in ten were within 1 m of their slot; <1 m: frames with two drones nearer than 1 m)');
-    return { code, seconds, options: o, calls: host.stats.calls, failed, failures, ...s, files: { html, frames, network: netFile } };
+    return { code, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, ...s, files: { html, frames, network: netFile } };
   } finally {
     await host.close();
   }

@@ -58,7 +58,7 @@ export function step(i, view, pos, tgt) {
 export function startHost() {
   // Every drone is sent the same view on a tick; decode it once per tick.
   let cached = { t: -1 };
-  const stats = { calls: 0 };
+  const stats = { calls: 0, connections: 0 };
   const server = http.createServer((req, res) => {
     const m = /^\/d\/(\d+)$/.exec(req.url ?? '');
     if (req.method !== 'POST' || !m) {
@@ -75,6 +75,7 @@ export function startHost() {
       res.writeHead(200, { 'content-type': 'application/json' }).end(out);
     });
   });
+  server.on('connection', () => (stats.connections += 1));
   server.keepAliveTimeout = 30000;
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () =>
