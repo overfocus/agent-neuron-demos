@@ -120,3 +120,14 @@ test('feed: a scored feed shows each agent k + 1 posts in n, wastes less work, a
   assert.ok(notes.length > 0);
   for (const n of notes) assert.ok(n.roll < n.chance && n.chance <= 0.95 && n.share > 0, `a take that breaks the rule: ${JSON.stringify(n)}`);
 });
+
+test('swarm: drones fly a program of formations, settle, keep clear, and every call lands', async () => {
+  const r = await run('swarm', { flags: ['--drones', '30', '--program', 'disc:8,grid:8'] });
+  assert.equal(r.code, 0);
+  assert.equal(r.failures, 0, `failed calls: ${JSON.stringify(r.failed)}`);
+  // Every drone answered every tick but the first (the pad has no view yet).
+  assert.ok(r.meanReported > 0.95, `reports per tick: ${r.meanReported}`);
+  for (const row of r.rows) assert.ok(row.endSettled >= 0.9, `${row.formation} ended ${row.endSettled} settled`);
+  assert.ok(r.pace < 1.2, `the clock ran at ${r.pace}x`);
+  assert.ok(fs.existsSync(r.files.html));
+});
