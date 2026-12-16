@@ -44,6 +44,7 @@ const tgt = new Float32Array(4 * n); // x, y, z, yaw
 const col = new Uint8Array(3 * n);
 const lastT = new Int32Array(n).fill(-1);
 let formation = 'pad';
+let shapeKind = 'pad'; // the kind of shape it is (sphere, text, land...), told to the drones
 let shot = { mode: 'audience' };
 let cam = null; // the camera drone's last report
 const from = new Float32Array(3 * n); // where each drone was when the formation began
@@ -133,6 +134,7 @@ function handle(p) {
   }
   if (p.formation) {
     formation = p.formation;
+    shapeKind = p.shape ?? p.formation;
     shot = p.shot ?? { mode: 'audience' };
     from.set(pos);
     t0 = lastTick;
@@ -178,6 +180,7 @@ function handle(p) {
       t0,
       transit,
       shot,
+      shape: shapeKind,
     };
   }
   return null;

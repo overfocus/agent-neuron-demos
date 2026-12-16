@@ -105,7 +105,9 @@ export function step(i, view, pos, tgt, me, from) {
   const left = -ax * Math.sin(me.yaw) + ay * Math.cos(me.yaw);
   const pitch = nz === 0 ? 0 : -Math.max(-TILT, Math.min(TILT, Math.atan2(fwd, G)));
   const roll = nz === 0 ? 0 : -Math.max(-TILT, Math.min(TILT, Math.atan2(left, G)));
-  return { i, t: view.t, x: x + v[0] * dt, y: y + v[1] * dt, z: nz, yaw: me.yaw, pitch, roll };
+  // `shape`: what it is flying, echoed from the view, so a viewer of the run's
+  // events (agent-neuron-viz) can colour each drone by its formation.
+  return { i, t: view.t, shape: view.shape, x: x + v[0] * dt, y: y + v[1] * dt, z: nz, yaw: me.yaw, pitch, roll };
 }
 
 /** The radio: one server for every drone. Resolves to { port, close, stats }. */

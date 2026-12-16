@@ -237,6 +237,7 @@
       if (p) list.push({ i, s, p });
     }
     list.sort((u, v) => v.p[2] - u.p[2]);
+    shown = list;
     for (const { i, s, p } of list) {
       const [x, y, z, yaw, pitch, roll] = s;
       const px = focal / p[2]; // pixels per metre here
@@ -299,6 +300,20 @@
         g.lineTo(nose[0], nose[1]);
         g.stroke();
       }
+    }
+
+    // The picked drone: a ring and its neuron's id.
+    const hit = picked >= 0 && list.find((d) => d.i === picked);
+    if (hit) {
+      const r = Math.max(9, (focal / hit.p[2]) * scale * 1.4);
+      g.strokeStyle = 'rgba(255,255,255,0.9)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.arc(hit.p[0], hit.p[1], r, 0, 2 * Math.PI);
+      g.stroke();
+      g.fillStyle = '#fff';
+      g.font = '12px system-ui, sans-serif';
+      g.fillText(idOf(picked), hit.p[0] + r + 4, hit.p[1] + 4);
     }
 
     // The camera drone, when it is not the one looking: a red body and its line of sight.
@@ -443,22 +458,62 @@
     }, 250);
   }
 
-  // Drag to orbit, wheel to come nearer.
+  // A picked drone, by index (-1: none), and the drones as last drawn, to pick from.
+  // A page that holds this one (agent-neuron-viz's view pane) is told each pick
+  // and may make one: {type: "neuron-select", id} with the drone's neuron id.
+  let picked = -1;
+  let shown = [];
+  const width = String(Math.max(0, n - 1)).length;
+  const idOf = (i) => `d${String(i).padStart(width, '0')}`;
+  const indexOf = (id) => (typeof id === 'string' && /^d\d+$/.test(id) && Number(id.slice(1)) < n ? Number(id.slice(1)) : -1);
+  const held = window.parent !== window;
+  function pick(i, tell) {
+    picked = i;
+    document.body.dataset.picked = i >= 0 ? idOf(i) : '';
+    if (tell && held) window.parent.postMessage({ type: 'neuron-select', id: i >= 0 ? idOf(i) : null }, '*');
+  }
+  addEventListener('message', (e) => {
+    if (!held || e.source !== window.parent) return;
+    const d = e.data;
+    if (d?.type === 'neuron-select') pick(d.id === null ? -1 : indexOf(d.id), false);
+  });
+
+  // Drag to orbit, click to pick a drone, wheel to come nearer.
   let drag = null;
+  let pressed = null;
   canvas.onpointerdown = (e) => {
     drag = [e.clientX, e.clientY];
-    cam.spin = false;
-    cam.drone = false;
+    pressed = [e.clientX, e.clientY];
     canvas.setPointerCapture(e.pointerId);
   };
   canvas.onpointermove = (e) => {
     if (!drag) return;
+    if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) {
+      // A drag, not a click: leave the camera drone and the turning.
+      pressed = null;
+      cam.spin = false;
+      cam.drone = false;
+    }
+    if (pressed) return;
     cam.yaw -= (e.clientX - drag[0]) * 0.005;
     cam.pitch = Math.max(-0.05, Math.min(1.5, cam.pitch + (e.clientY - drag[1]) * 0.005));
     drag = [e.clientX, e.clientY];
   };
-  canvas.onpointerup = () => {
+  canvas.onpointerup = (e) => {
     drag = null;
+    if (!pressed) return;
+    pressed = null;
+    // A click: the nearest drone drawn within 14 px of it, or none.
+    const r = canvas.getBoundingClientRect();
+    const x = ((e.clientX - r.left) * W) / r.width;
+    const y = ((e.clientY - r.top) * H) / r.height;
+    let best = -1;
+    let bestD = 14 * (W / r.width);
+    for (const d of shown) {
+      const dd = Math.hypot(d.p[0] - x, d.p[1] - y);
+      if (dd < bestD) [best, bestD] = [d.i, dd];
+    }
+    pick(best, true);
   };
   canvas.onwheel = (e) => {
     e.preventDefault();

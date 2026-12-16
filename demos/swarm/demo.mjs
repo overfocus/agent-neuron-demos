@@ -114,6 +114,7 @@ export function program(spec, n, s) {
       seconds: f.seconds === undefined ? null : Number(f.seconds),
       slots: slotsOf(f, k, n, s),
       shot: shotOf(f.shot, f.shape ?? (f.text !== undefined ? 'text' : '')),
+      shape: f.shape ?? (f.text !== undefined ? 'text' : 'custom'),
     }));
   } else {
     list = spec.split(',').map((part) => {
@@ -122,7 +123,7 @@ export function program(spec, n, s) {
       const seconds = at > 0 ? Number(part.slice(at + 1)) : null;
       const [name, shotName] = head.split('@');
       const slots = name === 'land' ? shape('pad', n, s) : shape(name, n, s);
-      return { name: name.startsWith('text=') ? name.slice(5) : name, seconds, slots, shot: shotOf(shotName, name) };
+      return { name: name.startsWith('text=') ? name.slice(5) : name, seconds, slots, shot: shotOf(shotName, name), shape: name.startsWith('text=') ? 'text' : name };
     });
   }
   for (const f of list) if (f.seconds !== null && (!Number.isFinite(f.seconds) || f.seconds <= 0)) throw new Error(`'${f.name}': seconds must be a positive number`);
@@ -185,7 +186,7 @@ export function inputs(show, { drones, spacing, tick }) {
   const lines = [{ at: 0, source: 'control', payload: { start: SHAPES.pad(drones, spacing) } }];
   let at = tick;
   for (const f of show) {
-    lines.push({ at, source: 'control', payload: { formation: f.name, slots: f.slots, transit: f.transit, shot: { ...f.shot, seconds: f.seconds } } });
+    lines.push({ at, source: 'control', payload: { formation: f.name, shape: f.shape, slots: f.slots, transit: f.transit, shot: { ...f.shot, seconds: f.seconds } } });
     at += f.seconds * 1000;
   }
   for (let t = 1, ms = tick; ms <= at; t++, ms += tick) lines.push({ at: ms, source: 'control', payload: { t, dt: tick / 1000 } });
@@ -349,6 +350,14 @@ function startLive({ frames, drones, tick, expected, title, direct }) {
 export const MENU = ['wall', 'sphere', 'helix', 'wave', 'ring', 'chevron', 'text', 'land'];
 
 /**
+ * How agent-neuron-viz (attach mode) should draw a run: as a swarm about the
+ * world, each drone coloured by the shape it reports flying (cluster: false,
+ * since they all fly the same one), one drone in `sample` of a big run's
+ * traffic sent to the page; and beside it, this demo's live page.
+ */
+export const vizHint = (drones) => ({ hub: 'world', key: 'shape', keys: [...MENU, 'custom'], cluster: false, sample: Math.max(1, Math.ceil(drones / 100)) });
+
+/**
  * A directed show (--direct): the engine runs live, the ticks are sent from
  * here on a clock, and each formation picked on the page is sent the moment
  * it is picked. The world plans it from where the drones are then. The run
@@ -376,13 +385,13 @@ async function directed(o, { dir, frames, netFile, say }) {
     const slots = name === 'land' ? shape('pad', o.drones, o.spacing) : shape(name, o.drones, o.spacing);
     const label = name.startsWith('text=') ? name.slice(5) : name;
     const shot = shotOf(ask.shot, name);
-    run.send({ source: 'control', payload: { formation: label, slots, shot } });
+    run.send({ source: 'control', payload: { formation: label, shape: name.startsWith('text=') ? 'text' : name, slots, shot } });
     show.push({ name: label, at: Date.now() });
     say(`  ${label}`);
     return { formation: label };
   };
   const live = await startLive({ frames, drones: o.drones, tick: o.tick, expected: null, title: `swarm: ${o.drones} drones (directed)`, direct: { menu: MENU, formation, end } });
-  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, network: netFile, tail: false });
+  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, network: netFile, tail: false, swarm: vizHint(o.drones), view: live.url });
   run.send({ source: 'control', payload: { start: SHAPES.pad(o.drones, o.spacing) } });
   let t = 0;
   clock = setInterval(() => run.send({ source: 'control', payload: { t: ++t, dt: o.tick / 1000 } }), o.tick);
@@ -438,7 +447,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
         ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
         : null;
       if (live) say(`watch it live: ${live.url}`);
-      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile, tail: false });
+      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile, tail: false, swarm: vizHint(o.drones), ...(live && { view: live.url }) });
     }
     const { code } = await run.done;
     live?.end();
