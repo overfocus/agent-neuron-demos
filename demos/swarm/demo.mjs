@@ -5,6 +5,8 @@
 //   npm run demo swarm -- --program sphere,helix,text=HELLO:20,land
 //   npm run demo swarm -- --program my-show.json          formations of your own (below)
 //   npm run demo swarm -- --live                          watch it as it flies (prints the address)
+//   npm run demo swarm -- --direct                        direct it: pick each formation on the page,
+//                                                         flown from wherever the drones are
 //
 // Then open runs/swarm/player.html: the run in 3D, a quadcopter a drone, its
 // light glowing, turned by its heading and tilted as it flies. Drag to orbit,
@@ -65,7 +67,7 @@ export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
   about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
-  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live'],
+  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>'],
 };
 
 export const DEFAULT_PROGRAM = 'wall,sphere,helix,text,chevron,wave,land';
@@ -249,9 +251,15 @@ html,body{margin:0;height:100%;background:#05070d;color:#cfd6e4;font:13px system
 .band{position:absolute;top:0;height:16px;border-left:1px solid rgba(255,255,255,.35);padding-left:4px;font-size:11px;opacity:.75;overflow:hidden;white-space:nowrap;cursor:pointer}
 button,select{background:#1c2230;color:inherit;border:1px solid #333c4f;border-radius:5px;padding:4px 10px;font:inherit}
 label{opacity:.8}
+#direct{position:absolute;right:16px;top:12px;display:none;flex-direction:column;gap:6px;align-items:stretch;width:150px}
+#direct button{text-align:left}
+#direct button.on{border-color:#7fd1ff;background:#1d3a5c;color:#fff}
+#direct input{background:#1c2230;color:inherit;border:1px solid #333c4f;border-radius:5px;padding:4px 8px;font:inherit}
+#direct .end{margin-top:10px;border-color:#7a3340}
 </style></head><body>
 <canvas id="c"></canvas>
 <div id="hud"><div id="name"></div><div id="info"></div></div>
+<div id="direct"></div>
 <div id="bar"><div id="row">
 <button id="play">pause</button><button id="live">live</button><input id="seek" type="range" min="0" value="0">
 <select id="speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
@@ -269,7 +277,7 @@ label{opacity:.8}
  * /frames each frame as the world writes it (server-sent events: the frames
  * so far, then each new one, then an `end` event when the run is over).
  */
-function startLive({ frames, drones, tick, expected, title }) {
+function startLive({ frames, drones, tick, expected, title, direct }) {
   const clients = new Set();
   let sent = 0; // bytes of frames.jsonl read
   let carry = '';
@@ -301,7 +309,19 @@ function startLive({ frames, drones, tick, expected, title }) {
   const timer = setInterval(pump, 100);
   const server = http.createServer((req, res) => {
     if (req.url === '/') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page({ n: drones, tick, frames: [], live: true, expected }, title));
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page({ n: drones, tick, frames: [], live: true, expected, ...(direct && { direct: direct.menu }) }, title));
+    } else if (direct && req.method === 'POST' && (req.url === '/formation' || req.url === '/end')) {
+      const body = [];
+      req.on('data', (c) => body.push(c));
+      req.on('end', () => {
+        try {
+          const ask = req.url === '/end' ? null : JSON.parse(Buffer.concat(body).toString('utf8') || '{}');
+          const said = ask ? direct.formation(ask) : direct.end();
+          res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: true, ...said }));
+        } catch (e) {
+          res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ ok: false, error: e.message }));
+        }
+      });
     } else if (req.url === '/frames') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
       for (const d of lines) res.write(d);
@@ -325,14 +345,74 @@ function startLive({ frames, drones, tick, expected, title }) {
   );
 }
 
+/** The formations a directed show offers, in the page's order. */
+export const MENU = ['wall', 'sphere', 'helix', 'wave', 'ring', 'chevron', 'text', 'land'];
+
+/**
+ * A directed show (--direct): the engine runs live, the ticks are sent from
+ * here on a clock, and each formation picked on the page is sent the moment
+ * it is picked. The world plans it from where the drones are then. The run
+ * ends from the page, on Ctrl-C, or after `--minutes`.
+ */
+async function directed(o, { dir, frames, netFile, say }) {
+  const show = []; // [{name, at}] as picked; seconds filled in at the end
+  let ended = false;
+  let run;
+  let clock;
+  const end = () => {
+    if (ended) return { ended: true };
+    ended = true;
+    clearInterval(clock);
+    clearTimeout(limit);
+    process.off('SIGINT', end);
+    run.endInputs();
+    say('the show is over: landing the run ...');
+    return { ended: true };
+  };
+  const formation = (ask) => {
+    if (ended) throw new Error('the show is over');
+    const name = ask.text !== undefined ? `text=${String(ask.text).slice(0, 40)}` : String(ask.name ?? '');
+    if (ask.text === undefined && !MENU.includes(name)) throw new Error(`no formation '${name}' (${MENU.join(', ')}, or text)`);
+    const slots = name === 'land' ? shape('pad', o.drones, o.spacing) : shape(name, o.drones, o.spacing);
+    const label = name.startsWith('text=') ? name.slice(5) : name;
+    const shot = shotOf(ask.shot, name);
+    run.send({ source: 'control', payload: { formation: label, slots, shot } });
+    show.push({ name: label, at: Date.now() });
+    say(`  ${label}`);
+    return { formation: label };
+  };
+  const live = await startLive({ frames, drones: o.drones, tick: o.tick, expected: null, title: `swarm: ${o.drones} drones (directed)`, direct: { menu: MENU, formation, end } });
+  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, network: netFile, tail: false });
+  run.send({ source: 'control', payload: { start: SHAPES.pad(o.drones, o.spacing) } });
+  let t = 0;
+  clock = setInterval(() => run.send({ source: 'control', payload: { t: ++t, dt: o.tick / 1000 } }), o.tick);
+  const limit = setTimeout(end, o.minutes * 60000);
+  process.on('SIGINT', end);
+  run.done.then(() => {
+    clearInterval(clock);
+    clearTimeout(limit);
+    process.off('SIGINT', end);
+  });
+  say(`swarm: ${o.drones} drones on the pad, a tick every ${o.tick} ms; direct them at ${live.url} (Ctrl-C or "end" to finish, ${o.minutes} minutes at most)`);
+  // Seconds per formation, once the run is over.
+  const exited = run.done;
+  run.done = exited.then((r) => {
+    const stop = Date.now();
+    show.forEach((f, k) => (f.seconds = Math.round(((show[k + 1]?.at ?? stop) - f.at) / 1000)));
+    return r;
+  });
+  return { run, live, show };
+}
+
 export async function main({ say = console.log, flags = [] } = {}) {
   const o = {
     drones: Number(flag(flags, 'drones', 50)),
     tick: Number(flag(flags, 'tick', 200)),
     spacing: Number(flag(flags, 'spacing', 4)),
     program: flag(flags, 'program', DEFAULT_PROGRAM),
+    direct: flags.includes('--direct'),
+    minutes: Number(flag(flags, 'minutes', 15)),
   };
-  const show = program(o.program, o.drones, o.spacing);
   const dir = runDir('swarm');
   const frames = path.join(dir, 'frames.jsonl');
   const host = await startHost();
@@ -340,16 +420,26 @@ export async function main({ say = console.log, flags = [] } = {}) {
     const { file } = network({ drones: o.drones, port: host.port, frames });
     const netFile = path.join(dir, 'swarm.network.json');
     fs.writeFileSync(netFile, JSON.stringify(file, null, 2));
-    const inFile = path.join(dir, 'inputs.jsonl');
-    fs.writeFileSync(inFile, inputs(show, o).map((l) => JSON.stringify(l)).join('\n') + '\n');
-    const total = show.reduce((a, f) => a + f.seconds, 0);
-    say(`swarm: ${o.drones} drones, ${show.map((f) => `${f.name} ${f.seconds}s`).join(', ')}; a tick every ${o.tick} ms (${total}s) ...`);
-    const live = flags.includes('--live')
-      ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
-      : null;
-    if (live) say(`watch it live: ${live.url}`);
+    let run;
+    let live = null;
+    let show;
     const started = Date.now();
-    const run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile });
+    if (o.direct) {
+      // Directed: a live run (the engine reads inputs as they come), the
+      // clock's ticks sent from here, and a formation each time you pick one.
+      ({ run, live, show } = await directed(o, { dir, frames, netFile, say }));
+    } else {
+      show = program(o.program, o.drones, o.spacing);
+      const inFile = path.join(dir, 'inputs.jsonl');
+      fs.writeFileSync(inFile, inputs(show, o).map((l) => JSON.stringify(l)).join('\n') + '\n');
+      const total = show.reduce((a, f) => a + f.seconds, 0);
+      say(`swarm: ${o.drones} drones, ${show.map((f) => `${f.name} ${f.seconds}s`).join(', ')}; a tick every ${o.tick} ms (${total}s) ...`);
+      live = flags.includes('--live')
+        ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
+        : null;
+      if (live) say(`watch it live: ${live.url}`);
+      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile, tail: false });
+    }
     const { code } = await run.done;
     live?.end();
     const seconds = (Date.now() - started) / 1000;

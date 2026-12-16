@@ -13,6 +13,9 @@
 //   {formation, slots, transit, shot}  a new formation, planned (plan.mjs): drone i
 //                                      takes slots[i], every drone flies its line
 //                                      there in `transit` seconds
+//   {formation, slots, shot}           a new formation, not planned (a live run's
+//                                      click): planned here, from where the drones
+//                                      are now, mid-flight or not
 //   {t, dt}                            a tick: answered with the view (below)
 //   {i, t, x, y, z, yaw, pitch, roll}  a drone's report
 //   {camera, t, eye, look, fov}        the camera drone's report: where it is,
@@ -29,6 +32,7 @@
 // A report is answered quietly. Each tick it writes one frame line: every
 // drone's position and attitude, its light's colour when the formation
 // changed, and how close the swarm is to its formation.
+import { assign, transit as transitOf } from '../plan.mjs';
 import fs from 'node:fs';
 import readline from 'node:readline';
 
@@ -132,8 +136,15 @@ function handle(p) {
     shot = p.shot ?? { mode: 'audience' };
     from.set(pos);
     t0 = lastTick;
-    transit = p.transit ?? 1;
-    p.slots.forEach((sl, i) => place(i, sl));
+    let slots = p.slots;
+    if (p.transit === undefined) {
+      // Plan it from here: who takes which slot, and one flight time for all.
+      const at = Array.from({ length: n }, (_, i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]);
+      const slotOf = assign(at, p.slots);
+      slots = at.map((q, i) => (slotOf[i] < 0 ? { p: q, yaw: p.slots[0]?.yaw ?? 0, color: [0, 0, 0] } : p.slots[slotOf[i]]));
+      transit = transitOf(at, slots.map((sl) => sl.p));
+    } else transit = p.transit;
+    slots.forEach((sl, i) => place(i, sl));
     colorsChanged = true;
     return null;
   }
