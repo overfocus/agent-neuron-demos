@@ -128,6 +128,9 @@ test('swarm: drones fly a program of 3D formations, settle, keep clear, turn to 
   // Every drone answered every tick but the first (the pad has no view yet).
   assert.ok(r.meanReported > 0.95, `reports per tick: ${r.meanReported}`);
   assert.equal(r.lostReports, 0, 'every drone report reaches the world');
+  // Gathered (agent-neuron v0.13): a tick's reports are one call of the world,
+  // so its quiet answers are about one a tick, not one a drone a tick.
+  assert.ok(r.worldCalls > 0 && r.worldCalls <= r.ticks + 10, `world calls ${r.worldCalls} for ${r.ticks} ticks`);
   for (const row of r.rows) assert.ok(row.endSettled >= 0.9, `${row.formation} ended ${row.endSettled} settled`);
   assert.ok(r.pace < 1.2, `the clock ran at ${r.pace}x`);
   // At the end of the text every lit drone faces the audience (yaw -pi/2), within 0.1 rad.
