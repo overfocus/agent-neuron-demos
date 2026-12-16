@@ -127,6 +127,7 @@ test('swarm: drones fly a program of 3D formations, settle, keep clear, turn to 
   assert.equal(r.failures, 0, `failed calls: ${JSON.stringify(r.failed)}`);
   // Every drone answered every tick but the first (the pad has no view yet).
   assert.ok(r.meanReported > 0.95, `reports per tick: ${r.meanReported}`);
+  assert.equal(r.lostReports, 0, 'every drone report reaches the world');
   for (const row of r.rows) assert.ok(row.endSettled >= 0.9, `${row.formation} ended ${row.endSettled} settled`);
   assert.ok(r.pace < 1.2, `the clock ran at ${r.pace}x`);
   // At the end of the text every lit drone faces the audience (yaw -pi/2), within 0.1 rad.

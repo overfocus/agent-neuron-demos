@@ -10,8 +10,10 @@
 // world told them all.
 //
 // The program (`step`), in 3D (x right, y away from the audience, z up):
-// - fly toward my slot, slowing as I arrive, at most VMAX across and VZ up or
-//   down, and change speed at most ACC a second;
+// - fly the planned line (plan.mjs) from where I was when the formation began
+//   to my slot, on the eased profile every drone flies in the same `transit`
+//   seconds, so all of us leave and arrive together; hold my slot after;
+//   at most VMAX across and VZ up or down, and change speed at most ACC a second;
 // - push away from any drone nearer than SEP metres;
 // - turn toward my slot's heading at most YAW_RATE a second;
 // - tilt as a quadcopter does: into the way it is speeding up, and into the
@@ -24,12 +26,13 @@ import { cameraStep } from './camera.mjs';
 export const VMAX = 10; // m/s across
 export const VZ = 5; // m/s up or down
 export const ACC = 6; // m/s^2
-export const SEP = 3; // m: closer than this, a drone pushes away
+export const SEP = 2; // m: closer than this, a drone pushes away (a safety net: the plan keeps them farther)
 const PUSH = 14; // m/s at contact: stronger than VMAX, so keeping clear wins over arriving
 const YAW_RATE = Math.PI / 2; // rad/s
 const TILT = (25 * Math.PI) / 180;
 const G = 9.81;
 const DRAG = 0.04; // tilt per m/s of speed, against the air
+const KP = 1.5; // per second: how hard a drone steers back onto its planned line
 
 const decode = (s) => {
   const b = Buffer.from(s, 'base64');
@@ -46,7 +49,7 @@ const clampLen = (v, max) => {
  * slot's x, y, z in decimetres and yaw in milliradians; `me` what this drone
  * remembers ({vx, vy, vz, yaw}), changed in place.
  */
-export function step(i, view, pos, tgt, me) {
+export function step(i, view, pos, tgt, me, from) {
   const dt = view.dt;
   const n = pos.length / 3;
   const x = pos[3 * i] / 10;
@@ -58,10 +61,18 @@ export function step(i, view, pos, tgt, me) {
   const tyaw = tgt[4 * i + 3] / 1000;
   if (me.yaw === undefined) me.yaw = tyaw;
 
-  let d = [tx - x, ty - y, tz - z];
-  const dist = Math.hypot(...d);
-  const speed = Math.min(VMAX, dist * 1.2);
-  let want = dist > 1e-6 ? d.map((c) => (c / dist) * speed) : [0, 0, 0];
+  // Where the plan has me now, and how fast it moves: the eased line from
+  // `from` to the slot, h(s) = 3s^2 - 2s^3 over `transit` seconds.
+  const T = Math.max(0.1, view.transit ?? 1);
+  const s = Math.max(0, Math.min(1, ((view.t - (view.t0 ?? 0)) * dt) / T));
+  const h = s * s * (3 - 2 * s);
+  const hd = (6 * s * (1 - s)) / T;
+  const f = from ? [from[3 * i] / 10, from[3 * i + 1] / 10, from[3 * i + 2] / 10] : [tx, ty, tz];
+  const ref = [0, 1, 2].map((a) => f[a] + ([tx, ty, tz][a] - f[a]) * h);
+  const vref = [0, 1, 2].map((a) => ([tx, ty, tz][a] - f[a]) * hd);
+  // Fly the plan's velocity, and steer back onto it where I have drifted.
+  let want = [0, 1, 2].map((a) => vref[a] + KP * (ref[a] - [x, y, z][a]));
+  let d;
   for (let j = 0; j < n; j++) {
     if (j === i) continue;
     d = [x - pos[3 * j] / 10, y - pos[3 * j + 1] / 10, z - pos[3 * j + 2] / 10];
@@ -114,10 +125,10 @@ export function startHost() {
     req.on('end', () => {
       stats.calls += 1;
       const view = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      if (cached.t !== view.t) cached = { t: view.t, pos: decode(view.pos), tgt: decode(view.tgt) };
+      if (cached.t !== view.t) cached = { t: view.t, pos: decode(view.pos), tgt: decode(view.tgt), from: view.from ? decode(view.from) : null };
       const who = m[2] ? 'camera' : Number(m[1]);
       const me = memory.get(who) ?? memory.set(who, {}).get(who);
-      const out = JSON.stringify(who === 'camera' ? cameraStep(view, cached.pos, me) : step(who, view, cached.pos, cached.tgt, me));
+      const out = JSON.stringify(who === 'camera' ? cameraStep(view, cached.pos, me) : step(who, view, cached.pos, cached.tgt, me, cached.from));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) }).end(out);
     });
   });

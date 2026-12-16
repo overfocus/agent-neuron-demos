@@ -22,7 +22,11 @@
 //   shapes (shapes.mjs): wall, sphere,
 //   helix, wave, ring, chevron, text (AN), text=WORDS, and land (back on the
 //   pad). Without seconds a formation is held long enough to fly to from the
-//   one before (holdFor), and a few seconds more.
+//   one before, and a few seconds more; with too few, long enough to arrive.
+//
+// The show is planned before it flies (plan.mjs), as real shows are: which
+// drone takes which slot, so the paths do not cross, and one flight time for
+// all, so every drone leaves and arrives together.
 // - or a JSON file, a list of formations:
 //     { "name": "...", "seconds": 20, then one of
 //       "shape": "sphere" | "text": "HELLO" |
@@ -51,7 +55,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
-import { startHost, VMAX } from './neurons/drone.mjs';
+import { startHost } from './neurons/drone.mjs';
+import { planShow } from './plan.mjs';
 import { color, shape, SHAPES, text } from './shapes.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -70,16 +75,8 @@ const flag = (flags, name, d) => {
   return i >= 0 && flags[i + 1] !== undefined ? flags[i + 1] : d;
 };
 
-/**
- * Seconds to hold a formation when the program gives none: long enough for
- * its drones to fly there from the formation before (the far corner of both
- * at VMAX), and a few seconds to be seen.
- */
-export function holdFor(slots, before) {
-  const all = [...slots, ...before].map((sl) => sl.p);
-  const ext = [0, 1, 2].map((a) => Math.max(...all.map((p) => p[a])) - Math.min(...all.map((p) => p[a])));
-  return Math.round(8 + (Math.hypot(...ext) / VMAX) * 0.8);
-}
+/** Seconds a formation is seen after its drones arrive, when the program gives none. */
+export const SEEN = 8;
 
 /** One formation's slots from its JSON form. */
 function slotsOf(f, k, n, s) {
@@ -126,12 +123,15 @@ export function program(spec, n, s) {
       return { name: name.startsWith('text=') ? name.slice(5) : name, seconds, slots, shot: shotOf(shotName, name) };
     });
   }
-  let before = SHAPES.pad(n, s);
-  for (const f of list) {
-    if (f.seconds === null) f.seconds = holdFor(f.slots, before);
-    if (!Number.isFinite(f.seconds) || f.seconds <= 0) throw new Error(`'${f.name}': seconds must be a positive number`);
-    before = f.slots;
-  }
+  for (const f of list) if (f.seconds !== null && (!Number.isFinite(f.seconds) || f.seconds <= 0)) throw new Error(`'${f.name}': seconds must be a positive number`);
+  planShow(SHAPES.pad(n, s), list).forEach(({ slots, transit }, k) => {
+    const f = list[k];
+    f.slots = slots;
+    f.transit = transit;
+    const least = Math.ceil(transit + 1);
+    if (f.seconds === null) f.seconds = Math.ceil(transit + SEEN);
+    else if (f.seconds < least) f.seconds = least; // the next flight starts where this one ends
+  });
   return list;
 }
 
@@ -162,7 +162,7 @@ export function network({ drones, port, frames }) {
         },
         ...ids.map((id, i) => ({
           id,
-          description: 'A drone: flies toward its slot and turns to its heading, keeps clear of drones nearer than 3 m, and reports where it got to and how it is turned.',
+          description: 'A drone: flies its planned line to its slot and turns to its heading, keeps clear of drones nearer than 2 m, and reports where it got to and how it is turned.',
           http: `http://127.0.0.1:${port}/d/${i}`,
           timeout: 5000,
           maxHops: 4,
@@ -183,7 +183,7 @@ export function inputs(show, { drones, spacing, tick }) {
   const lines = [{ at: 0, source: 'control', payload: { start: SHAPES.pad(drones, spacing) } }];
   let at = tick;
   for (const f of show) {
-    lines.push({ at, source: 'control', payload: { formation: f.name, slots: f.slots, shot: { ...f.shot, seconds: f.seconds } } });
+    lines.push({ at, source: 'control', payload: { formation: f.name, slots: f.slots, transit: f.transit, shot: { ...f.shot, seconds: f.seconds } } });
     at += f.seconds * 1000;
   }
   for (let t = 1, ms = tick; ms <= at; t++, ms += tick) lines.push({ at: ms, source: 'control', payload: { t, dt: tick / 1000 } });
@@ -208,13 +208,18 @@ export function summarize(frames, show, { drones, tick }) {
     };
   });
   // Reports per tick: a full tick is every drone answering before the next.
+  // A late report answers an older tick; a lost one never came.
   const reported = frames.slice(1).map((fr) => fr.reports / drones);
+  const got = frames.slice(1).reduce((a, fr) => a + fr.reports + (fr.late ?? 0), 0);
+  const want = drones * Math.max(0, frames.length - 1);
   const late = frames.length > 1 ? (frames.at(-1).ms - frames[0].ms) / ((frames.at(-1).t - frames[0].t) * tick) : 1;
   return {
     rows,
     ticks: frames.length,
     meanReported: reported.length ? reported.reduce((a, b) => a + b, 0) / reported.length : 0,
     worstReported: reported.length ? Math.min(...reported) : 0,
+    lateReports: want ? frames.reduce((a, fr) => a + (fr.late ?? 0), 0) / want : 0,
+    lostReports: Math.max(0, want - got),
     pace: late,
   };
 }
@@ -373,7 +378,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
         `${r.formation.slice(0, 11).padEnd(12)}${`${r.seconds}s`.padStart(7)}${(r.settledIn === null ? 'never' : `${r.settledIn.toFixed(1)}s`).padStart(9)}${`${Math.round((r.endSettled ?? 0) * 100)}%`.padStart(9)}${(Number.isFinite(r.minSep) ? `${r.minSep.toFixed(2)} m` : '>2 m').padStart(10)}${String(r.closeFrames).padStart(7)}`,
       );
     say('');
-    say(`ticks ${s.ticks}; drone reports per tick ${Math.round(s.meanReported * 100)}% on average, ${Math.round(s.worstReported * 100)}% at worst; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
+    say(`ticks ${s.ticks}; drone reports on time ${(s.meanReported * 100).toFixed(1)}% on average, ${Math.round(s.worstReported * 100)}% at worst, ${(s.lateReports * 100).toFixed(1)}% a tick or more late, ${s.lostReports} lost; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
     say(`${host.stats.calls} drone calls on ${host.stats.connections} connections in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
     say('(90% in: seconds until nine drones in ten were within 1 m of their slot; <1 m: frames with two drones nearer than 1 m)');
     return { code, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, ...s, frames: fr, files: { html, frames, network: netFile } };
