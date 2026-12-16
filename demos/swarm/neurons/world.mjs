@@ -17,9 +17,14 @@
 //                                      click): planned here, from where the drones
 //                                      are now, mid-flight or not
 //   {t, dt}                            a tick: answered with the view (below)
-//   {i, t, x, y, z, yaw, pitch, roll}  a drone's report
-//   {camera, t, eye, look, fov}        the camera drone's report: where it is,
-//                                      the point it looks at, its field of view
+// and a tick's reports, gathered (agent-neuron v0.13, SPEC 5.5): every
+// drone's and the camera's answer to one tick as one call, once all are in or
+// a tick has passed. Level 1 puts them on the signal line itself, beside its
+// `payload` (the last of them): `inputs`, in arrival order, and `from`. Each
+// of `inputs` is one of:
+//     {i, t, x, y, z, yaw, pitch, roll}  a drone's report
+//     {camera, t, eye, look, fov}        the camera drone's report: where it is,
+//                                        the point it looks at, its field of view
 // where a slot is {p: [x, y, z], yaw, color: [r, g, b]} (shapes.mjs).
 //
 // Its answer to a tick goes to every drone (no `to`): `{t, dt, pos, tgt}`, as
@@ -29,7 +34,10 @@
 // `transit` its flight's seconds, and `shot`, how the
 // formation asks to be filmed (the camera drone reads it; the others do not).
 // About 19 KB at 1000 drones.
-// A report is answered quietly. Each tick it writes one frame line: every
+// A tick's reports are one call, answered quietly: one `quiet` a tick, not one
+// a drone. A report the engine could not gather in time (over a tick behind)
+// is dropped by it, reason `late`, and never reaches the world. Each tick it
+// writes one frame line: every
 // drone's position and attitude, its light's colour when the formation
 // changed, and how close the swarm is to its formation.
 import { assign, transit as transitOf } from '../plan.mjs';
@@ -54,6 +62,8 @@ let lastTick = 0;
 let colorsChanged = true;
 let since = 0; // reports answering the newest tick, since the last frame
 let late = 0; // reports answering an older one (kept only if newer than the drone's last)
+// (a gather closes at `within`, one tick, so this counts gathered calls that
+// reached the world after the next tick began)
 const born = Date.now();
 const frames = fs.openSync(framesFile, 'w');
 
@@ -196,6 +206,11 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (m.type === 'ping') return send({ type: 'pong', n: m.n });
   if (m.type === 'cancel') return send({ type: 'quiet', re: m.re });
   if (m.type !== 'signal') return;
+  // A gathered tick: each report as if it came alone.
+  if (Array.isArray(m.inputs)) {
+    for (const r of m.inputs) handle(r);
+    return send({ type: 'quiet', re: m.re });
+  }
   const out = handle(m.payload);
   send(out === null ? { type: 'quiet', re: m.re } : { type: 'answer', re: m.re, payload: out });
 });

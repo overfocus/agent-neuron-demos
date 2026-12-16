@@ -17,7 +17,9 @@
 // `world` serve neuron (where every drone is: the shared spatial state the
 // engine does not have), and n drones, each an `http` neuron of its own on one
 // radio host (neurons/drone.mjs). Each tick the world's answer goes to every
-// drone; each drone answers where it flew to and how it is turned.
+// drone; each drone answers where it flew to and how it is turned, and the
+// engine gathers those answers into one call of the world (`gather`, agent-neuron
+// v0.13.0 or later, decision 0031): one call a tick, not one a drone.
 //
 // A program is a list of formations, each held for some seconds:
 // - `name`, `name:seconds`, `name@shot` or `name@shot:seconds`, the built-in
@@ -139,7 +141,7 @@ export function program(spec, n, s) {
 }
 
 /** The network file: control, world, and n drones on the radio host. */
-export function network({ drones, port, frames }) {
+export function network({ drones, port, frames, tick }) {
   const ids = Array.from({ length: drones }, (_, i) => `d${String(i).padStart(String(drones - 1).length, '0')}`);
   return {
     ids,
@@ -153,6 +155,10 @@ export function network({ drones, port, frames }) {
           id: 'world',
           description: 'Where every drone is, and which slot each is flying to. Each tick it tells every drone the lot; each drone reports back where it got to.',
           serve: ['node', path.join(HERE, 'neurons', 'world.mjs'), String(drones), frames],
+          // A tick's reports come back as one call (agent-neuron v0.13,
+          // decision 0031): when every drone has answered, or a tick on.
+          gather: true,
+          within: tick,
           maxHops: 4,
           may: { read: [HERE], write: [path.dirname(frames)] },
         },
@@ -194,7 +200,7 @@ export function inputs(show, { drones, spacing, tick }) {
 }
 
 /** Per formation: seconds to 90% settled, the error at its end, the closest pass, pairs nearer than 1 m. */
-export function summarize(frames, show, { drones, tick }) {
+export function summarize(frames, show, { drones, tick }, dropped = 0) {
   const rows = show.map((f) => {
     const fs_ = frames.filter((fr) => fr.formation === f.name);
     const first = fs_[0];
@@ -211,9 +217,11 @@ export function summarize(frames, show, { drones, tick }) {
     };
   });
   // Reports per tick: a full tick is every drone answering before the next.
-  // A late report answers an older tick; a lost one never came.
+  // A late report answers an older tick, or came after its tick's gather
+  // closed (the engine dropped it, reason `late`: `dropped`); a lost one
+  // never came.
   const reported = frames.slice(1).map((fr) => fr.reports / drones);
-  const got = frames.slice(1).reduce((a, fr) => a + fr.reports + (fr.late ?? 0), 0);
+  const got = frames.slice(1).reduce((a, fr) => a + fr.reports + (fr.late ?? 0), 0) + dropped;
   const want = drones * Math.max(0, frames.length - 1);
   const late = frames.length > 1 ? (frames.at(-1).ms - frames[0].ms) / ((frames.at(-1).t - frames[0].t) * tick) : 1;
   return {
@@ -221,7 +229,7 @@ export function summarize(frames, show, { drones, tick }) {
     ticks: frames.length,
     meanReported: reported.length ? reported.reduce((a, b) => a + b, 0) / reported.length : 0,
     worstReported: reported.length ? Math.min(...reported) : 0,
-    lateReports: want ? frames.reduce((a, fr) => a + (fr.late ?? 0), 0) / want : 0,
+    lateReports: want ? (frames.reduce((a, fr) => a + (fr.late ?? 0), 0) + dropped) / want : 0,
     lostReports: Math.max(0, want - got),
     pace: late,
   };
@@ -426,7 +434,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
   const frames = path.join(dir, 'frames.jsonl');
   const host = await startHost();
   try {
-    const { file } = network({ drones: o.drones, port: host.port, frames });
+    const { file } = network({ drones: o.drones, port: host.port, frames, tick: o.tick });
     const netFile = path.join(dir, 'swarm.network.json');
     fs.writeFileSync(netFile, JSON.stringify(file, null, 2));
     let run;
@@ -457,15 +465,24 @@ export async function main({ say = console.log, flags = [] } = {}) {
       .split('\n')
       .filter(Boolean)
       .map((l) => JSON.parse(l));
-    const s = summarize(fr, show, o);
-    // Calls that failed (timeouts, refused connections), read off the live stream.
-    // Line by line: at a thousand drones the stream can pass a string's limit.
+    // Calls that failed (timeouts, refused connections), and drone reports the
+    // world's gather dropped as `late`, read off the live stream. Line by line:
+    // at a thousand drones the stream can pass a string's limit.
     const failed = {};
+    let dropped = 0;
+    let worldCalls = 0; // the world's quiet answers: one a tick, gathered, not one a drone
     for await (const l of readline.createInterface({ input: fs.createReadStream(run.files.stream) })) {
-      if (!l.includes('"error"')) continue;
-      const e = JSON.parse(l);
-      if (e.type === 'error') failed[e.code] = (failed[e.code] ?? 0) + 1;
+      if (l.startsWith('{"type":"quiet"') && l.includes('"from":"world"')) {
+        worldCalls += 1;
+      } else if (l.includes('"error"')) {
+        const e = JSON.parse(l);
+        if (e.type === 'error') failed[e.code] = (failed[e.code] ?? 0) + 1;
+      } else if (l.includes('"late"')) {
+        const e = JSON.parse(l);
+        if (e.type === 'drop' && e.reason === 'late' && e.from !== 'camera') dropped += 1;
+      }
     }
+    const s = summarize(fr, show, o, dropped);
     const failures = Object.values(failed).reduce((a, b) => a + b, 0);
     const html = path.join(dir, 'player.html');
     player(fr, html, { drones: o.drones, tick: o.tick, title: `swarm: ${o.drones} drones` });
@@ -480,7 +497,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
     say(`ticks ${s.ticks}; drone reports on time ${(s.meanReported * 100).toFixed(1)}% on average, ${Math.round(s.worstReported * 100)}% at worst, ${(s.lateReports * 100).toFixed(1)}% a tick or more late, ${s.lostReports} lost; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
     say(`${host.stats.calls} drone calls on ${host.stats.connections} connections in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
     say('(90% in: seconds until nine drones in ten were within 1 m of their slot; <1 m: frames with two drones nearer than 1 m)');
-    return { code, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, ...s, frames: fr, files: { html, frames, network: netFile } };
+    return { code, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, worldCalls, ...s, frames: fr, files: { html, frames, network: netFile } };
   } finally {
     await host.close();
   }
