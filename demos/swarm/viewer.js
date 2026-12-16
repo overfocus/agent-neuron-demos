@@ -326,7 +326,7 @@
     $('name').textContent = f.formation;
     $('info').textContent = `t ${((f.t * RUN.tick) / 1000).toFixed(1)}s   settled ${Math.round(f.settled * 100)}%   closest ${
       f.minSep == null ? '-' : `${f.minSep.toFixed(2)} m`
-    }   reports ${f.reports}/${n}`;
+    }   reports ${f.reports}/${n}${$('info').dataset.note ? `   ${$('info').dataset.note}` : ''}`;
     $('seek').value = String(k);
   }
 
@@ -398,6 +398,49 @@
     });
   } else {
     $('live').style.display = 'none';
+  }
+
+  // Directed (--direct): a button per formation. A pick goes to the demo,
+  // which sends it into the run; the world plans it from where the drones are.
+  if (RUN.direct) {
+    const box = $('direct');
+    box.style.display = 'flex';
+    const say = (what) => {
+      $('info').dataset.note = what;
+    };
+    const send = (url, body) =>
+      fetch(url, { method: 'POST', body: JSON.stringify(body ?? {}) })
+        .then((r) => r.json())
+        .then((r) => say(r.ok ? '' : r.error))
+        .catch((e) => say(String(e)));
+    const buttons = {};
+    for (const name of RUN.direct) {
+      if (name === 'text') {
+        const words = document.createElement('input');
+        words.placeholder = 'words, then Enter';
+        words.maxLength = 40;
+        words.onkeydown = (e) => {
+          if (e.key === 'Enter' && words.value.trim()) send('formation', { text: words.value.trim() });
+        };
+        box.appendChild(words);
+        continue;
+      }
+      const b = document.createElement('button');
+      b.textContent = name;
+      b.onclick = () => send('formation', { name });
+      buttons[name] = b;
+      box.appendChild(b);
+    }
+    const end = document.createElement('button');
+    end.textContent = 'end the show';
+    end.className = 'end';
+    end.onclick = () => send('end');
+    box.appendChild(end);
+    setInterval(() => {
+      const f = F[F.length - 1];
+      for (const [name, b] of Object.entries(buttons)) b.classList.toggle('on', !!f && f.formation === name);
+      if (!RUN.live) box.style.display = 'none';
+    }, 250);
   }
 
   // Drag to orbit, wheel to come nearer.

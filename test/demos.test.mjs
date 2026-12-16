@@ -146,3 +146,35 @@ test('swarm: drones fly a program of 3D formations, settle, keep clear, turn to 
   const html = fs.readFileSync(r.files.html, 'utf8');
   assert.ok(html.includes('const RUN=') && html.includes('function turn('), 'the player holds the frames and the viewer');
 });
+
+test('swarm --direct: formations picked during a live run are planned from where the drones are, mid-flight too', async () => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let url;
+  const said = [];
+  const pick = (body, route = 'formation') => fetch(new URL(route, url), { method: 'POST', body: JSON.stringify(body) }).then((r) => r.json());
+  const running = run('swarm', {
+    flags: ['--direct', '--drones', '24'],
+    say: (l) => {
+      said.push(l);
+      url ??= /direct them at (http:\/\/\S+)/.exec(l)?.[1];
+    },
+  });
+  while (!url) await sleep(50);
+  await sleep(600);
+  assert.deepEqual(await pick({ name: 'sphere' }), { ok: true, formation: 'sphere' });
+  await sleep(3000); // mid-flight
+  assert.deepEqual(await pick({ name: 'helix' }), { ok: true, formation: 'helix' });
+  assert.equal((await pick({ name: 'blob' })).ok, false);
+  await sleep(14000);
+  assert.deepEqual(await pick({ text: 'HI' }), { ok: true, formation: 'HI' });
+  await sleep(12000);
+  await pick({}, 'end');
+  const r = await running;
+  assert.equal(r.failures, 0, JSON.stringify(r.failed));
+  assert.equal(r.lostReports, 0);
+  const rows = Object.fromEntries(r.rows.map((x) => [x.formation, x]));
+  assert.deepEqual(Object.keys(rows), ['sphere', 'helix', 'HI']);
+  assert.ok(rows.helix.endSettled >= 0.9, `helix settled ${rows.helix.endSettled}`);
+  assert.ok(rows.HI.endSettled >= 0.9, `HI settled ${rows.HI.endSettled}`);
+  for (const x of r.rows) assert.ok(!(x.minSep < 1.5), `${x.formation}: closest ${x.minSep}`);
+});
