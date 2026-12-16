@@ -1,8 +1,8 @@
 // The drone swarm: n drones flying a program of formations, on the engine.
 //
 //   npm run demo swarm                                   50 drones, the built-in program
-//   npm run demo swarm -- --drones 1000                  the scale the question was about (the
-//                                                        engine falls behind: see 'What it found')
+//   npm run demo swarm -- --drones 1000 --program grid:30,text:30
+//                                                        the scale the question was about
 //   npm run demo swarm -- --program grid:10,text:12,disc:10
 //   npm run demo swarm -- --program my-show.json         formations of your own (below)
 //
@@ -28,6 +28,11 @@
 // machine runs out of local ports, and a third of the calls time out; 1000
 // drones fall to 14% reporting and the clock runs at 2.8x its schedule. The
 // trace also copies the world's 1000-id `to` into every call's error event.
+//
+// agent-neuron decision 0030 step 1 (the client keeps its connections) fixed
+// it: 1000 drones, every drone reporting every tick, the clock at 1.00x, no
+// call failed, 121,000 calls on 156 connections. Build the engine from
+// agent-neuron at or after that change to fly a thousand.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
