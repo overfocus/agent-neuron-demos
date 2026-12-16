@@ -47,7 +47,8 @@ function framing(pos) {
 function wanted(shot, view, pos, me) {
   const { mid, size: S } = framing(pos);
   const dt = view.dt;
-  const back = S * 1.15;
+  // Back far enough that the whole formation fits the field of view, with a margin.
+  const back = ((S / 2) / Math.tan((((shot.fov ?? 50) / 2) * Math.PI) / 180)) * 1.35;
   switch (shot.mode) {
     case 'side':
       return { eye: add(mid, [back, 0, S * 0.12]), look: mid };

@@ -4,6 +4,7 @@
 //   npm run demo swarm -- --drones 1000                   a thousand (engine at or after decision 0030)
 //   npm run demo swarm -- --program sphere,helix,text=HELLO:20,land
 //   npm run demo swarm -- --program my-show.json          formations of your own (below)
+//   npm run demo swarm -- --live                          watch it as it flies (prints the address)
 //
 // Then open runs/swarm/player.html: the run in 3D, a quadcopter a drone, its
 // light glowing, turned by its heading and tilted as it flies. Drag to orbit,
@@ -44,6 +45,7 @@
 // ports. With 0030 step 1 (connections kept) 1000 drones at 5 ticks a second
 // report every tick, the clock at 1.00x, on about 150 connections.
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -58,7 +60,7 @@ export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
   about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
-  variants: ['--drones <n>', '--program <name[:seconds],...|file.json>', '--tick <ms>', '--spacing <m>'],
+  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live'],
 };
 
 export const DEFAULT_PROGRAM = 'wall,sphere,helix,text,chevron,wave,land';
@@ -217,13 +219,16 @@ export function summarize(frames, show, { drones, tick }) {
   };
 }
 
+/** What the viewer keeps of a frame line. */
+const frameOf = (f) => ({ t: f.t, formation: f.formation, settled: f.settled, minSep: f.minSep, reports: f.reports, pos: f.pos, ...(f.col && { col: f.col }), ...(f.cam && { cam: f.cam }) });
+
 /** runs/swarm/player.html: the frames and the 3D viewer, one file. */
 function player(frames, out, { drones, tick, title }) {
-  const run = {
-    n: drones,
-    tick,
-    frames: frames.map((f) => ({ t: f.t, formation: f.formation, settled: f.settled, minSep: f.minSep, reports: f.reports, pos: f.pos, ...(f.col && { col: f.col }), ...(f.cam && { cam: f.cam }) })),
-  };
+  fs.writeFileSync(out, page({ n: drones, tick, frames: frames.map(frameOf) }, title));
+}
+
+/** The viewer's page around a run (all its frames, or none yet and `live`). */
+function page(run, title) {
   const viewer = fs.readFileSync(path.join(HERE, 'viewer.js'), 'utf8');
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>
@@ -243,7 +248,7 @@ label{opacity:.8}
 <canvas id="c"></canvas>
 <div id="hud"><div id="name"></div><div id="info"></div></div>
 <div id="bar"><div id="row">
-<button id="play">pause</button><input id="seek" type="range" min="0" value="0">
+<button id="play">pause</button><button id="live">live</button><input id="seek" type="range" min="0" value="0">
 <select id="speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
 <button id="v-camera">camera</button><button id="v-audience">audience</button><button id="v-side">side</button><button id="v-top">top</button><button id="v-orbit">orbit</button><button id="v-fit">fit</button>
 <label>drone size <input id="size" type="range" min="1" max="12" step="0.5" value="4"></label>
@@ -251,7 +256,68 @@ label{opacity:.8}
 <script>const RUN=${JSON.stringify(run)};</script>
 <script>${viewer.replace(/<\/script/gi, '<\\/script')}</script>
 </body></html>`;
-  fs.writeFileSync(out, html);
+  return html;
+}
+
+/**
+ * The live page (--live): the viewer at http://127.0.0.1:<port>/, and at
+ * /frames each frame as the world writes it (server-sent events: the frames
+ * so far, then each new one, then an `end` event when the run is over).
+ */
+function startLive({ frames, drones, tick, expected, title }) {
+  const clients = new Set();
+  let sent = 0; // bytes of frames.jsonl read
+  let carry = '';
+  const lines = [];
+  const pump = () => {
+    let fd;
+    try {
+      fd = fs.openSync(frames, 'r');
+    } catch {
+      return; // the world has not opened it yet
+    }
+    try {
+      const size = fs.fstatSync(fd).size;
+      if (size <= sent) return;
+      const buf = Buffer.alloc(size - sent);
+      fs.readSync(fd, buf, 0, buf.length, sent);
+      sent = size;
+      const parts = (carry + buf.toString('utf8')).split('\n');
+      carry = parts.pop();
+      for (const l of parts.filter(Boolean)) {
+        const data = `data: ${JSON.stringify(frameOf(JSON.parse(l)))}\n\n`;
+        lines.push(data);
+        for (const c of clients) c.write(data);
+      }
+    } finally {
+      fs.closeSync(fd);
+    }
+  };
+  const timer = setInterval(pump, 100);
+  const server = http.createServer((req, res) => {
+    if (req.url === '/') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page({ n: drones, tick, frames: [], live: true, expected }, title));
+    } else if (req.url === '/frames') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+      for (const d of lines) res.write(d);
+      clients.add(res);
+      req.on('close', () => clients.delete(res));
+    } else res.writeHead(404).end();
+  });
+  return new Promise((resolve) =>
+    server.listen(0, '127.0.0.1', () =>
+      resolve({
+        url: `http://127.0.0.1:${server.address().port}/`,
+        end: () => {
+          pump();
+          clearInterval(timer);
+          for (const c of clients) c.end('event: end\ndata: {}\n\n');
+          server.closeAllConnections();
+          server.close();
+        },
+      }),
+    ),
+  );
 }
 
 export async function main({ say = console.log, flags = [] } = {}) {
@@ -273,9 +339,14 @@ export async function main({ say = console.log, flags = [] } = {}) {
     fs.writeFileSync(inFile, inputs(show, o).map((l) => JSON.stringify(l)).join('\n') + '\n');
     const total = show.reduce((a, f) => a + f.seconds, 0);
     say(`swarm: ${o.drones} drones, ${show.map((f) => `${f.name} ${f.seconds}s`).join(', ')}; a tick every ${o.tick} ms (${total}s) ...`);
+    const live = flags.includes('--live')
+      ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
+      : null;
+    if (live) say(`watch it live: ${live.url}`);
     const started = Date.now();
     const run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile });
     const { code } = await run.done;
+    live?.end();
     const seconds = (Date.now() - started) / 1000;
     const fr = fs
       .readFileSync(frames, 'utf8')

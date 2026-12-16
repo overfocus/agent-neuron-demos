@@ -32,42 +32,24 @@
     for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
     return u;
   };
-  const F = RUN.frames;
-  const P = F.map((f) => dec16(f.pos));
+  // Frames arrive all at once (a finished run) or one a tick (RUN.live: from
+  // the demo's live page, over /frames). Each is decoded as it comes: its
+  // positions, its colours (carried forward), where they last changed, and
+  // the formation in the air it should frame.
+  const F = [];
+  const P = [];
   const C = [];
-  let colNow = new Uint8Array(3 * n).fill(255);
-  for (const f of F) {
-    if (f.col) colNow = dec8(f.col);
-    C.push(colNow);
-  }
+  const changedAt = [];
+  const fit = [];
   // Where the colours last changed, to blend from the colours before over FADE frames.
   const FADE = Math.max(1, Math.round(800 / RUN.tick));
-  const changedAt = [];
-  let last = 0;
-  F.forEach((f, k) => {
-    if (f.col && k > 0) last = k;
-    changedAt.push(last);
-  });
-
-  // The scene's middle and size, from the drones in the air (the pad behind
-  // the show is not what to frame).
-  let lo = [Infinity, Infinity, Infinity];
-  let hi = [-Infinity, -Infinity, -Infinity];
-  for (const p of P)
-    for (let i = 0; i < n; i++) {
-      if (p[6 * i + 2] < 50) continue; // under 5 m
-      for (let a = 0; a < 3; a++) {
-        lo[a] = Math.min(lo[a], p[6 * i + a] / 10);
-        hi[a] = Math.max(hi[a], p[6 * i + a] / 10);
-      }
-    }
-  if (!Number.isFinite(lo[0])) [lo, hi] = [[-20, -20, 0], [20, 20, 20]];
-  // Each frame's own: the camera follows the formation in the air (auto).
-  const fit = P.map((p) => {
+  let colNow = new Uint8Array(3 * n).fill(255);
+  let lastChange = 0;
+  function framing(p) {
     const l = [Infinity, Infinity, Infinity];
     const h = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < n; i++) {
-      if (p[6 * i + 2] < 50) continue;
+      if (p[6 * i + 2] < 50) continue; // under 5 m: the pad is not what to frame
       for (let a = 0; a < 3; a++) {
         l[a] = Math.min(l[a], p[6 * i + a] / 10);
         h[a] = Math.max(h[a], p[6 * i + a] / 10);
@@ -75,13 +57,26 @@
     }
     if (!Number.isFinite(l[0])) return null;
     return { mid: [(l[0] + h[0]) / 2, (l[1] + h[1]) / 2, (l[2] + h[2]) / 2], size: Math.max(30, h[0] - l[0], h[1] - l[1], h[2] - l[2]) };
-  });
-  let mid = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, Math.max(10, (lo[2] + hi[2]) / 2)];
-  let size = Math.max(30, hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+  }
+  function addFrame(f) {
+    const k = F.length;
+    F.push(f);
+    P.push(dec16(f.pos));
+    if (f.col) colNow = dec8(f.col);
+    C.push(colNow);
+    if (f.col && k > 0) lastChange = k;
+    changedAt.push(lastChange);
+    fit.push(framing(P[k]));
+  }
+  for (const f of RUN.frames) addFrame(f);
+
+  const first = fit.find(Boolean);
+  let mid = first ? first.mid.slice() : [0, 0, 20];
+  let size = first ? first.size : 60;
 
   // The camera: an orbit about `mid`.
   // `auto`: the distance follows the formation's size (DIST times it) until you zoom.
-  const DIST = 1.15;
+  const DIST = 1.45; // fits a 50 degree view, with a margin
   const cam = { yaw: -Math.PI / 2, pitch: 0.12, dist: size * DIST, spin: false, auto: true };
   const views = {
     audience: () => Object.assign(cam, { drone: false, yaw: -Math.PI / 2, pitch: 0.12, spin: false, auto: true }),
@@ -97,7 +92,7 @@
   let focal = 1;
   let eye = [0, 0, 0];
   let basis = null;
-  const hasDrone = F.some((f) => f.cam);
+  let hasDrone = F.some((f) => f.cam);
   /** The camera drone's pose at playback position k + a, or null. */
   function droneCam(k, a) {
     const c0 = F[k].cam;
@@ -168,7 +163,12 @@
   let tau = 0; // playback position, in frames
   let playing = true;
   let speed = 1;
-  let scale = Number($('size').value);
+  // Drone size: drawn larger than life so a big show's airframes are seen;
+  // a small formation needs less. The slider, or #size=, sets it by hand.
+  const autoScale = () => Math.max(1, Math.min(6, Math.round((size / 40) * 2) / 2));
+  let scale = autoScale();
+  let scaleByHand = false;
+  $('size').value = String(scale);
 
   function sample(k0, a, i) {
     const p0 = P[k0];
@@ -219,6 +219,7 @@
   }
 
   function draw() {
+    if (!F.length) return;
     const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
     const a = Math.min(1, tau - k);
     const sky = g.createLinearGradient(0, 0, 0, H);
@@ -329,25 +330,32 @@
     $('seek').value = String(k);
   }
 
-  // Timeline: a band per formation under the slider.
+  // Timeline: a band per formation under the slider (drawn again as frames come).
   const bands = $('bands');
-  F.forEach((f, k) => {
-    if (k === 0 || F[k - 1].formation !== f.formation) {
-      const end = F.findIndex((h, j) => j > k && h.formation !== f.formation);
-      const b = document.createElement('div');
-      b.className = 'band';
-      b.style.left = `${(k / F.length) * 100}%`;
-      b.style.width = `${(((end < 0 ? F.length : end) - k) / F.length) * 100}%`;
-      b.textContent = f.formation;
-      b.onclick = () => {
-        tau = k;
-      };
-      bands.appendChild(b);
-    }
-  });
-  $('seek').max = String(F.length - 1);
+  function drawBands() {
+    bands.textContent = '';
+    const total = Math.max(1, RUN.expected ?? F.length);
+    F.forEach((f, k) => {
+      if (k === 0 || F[k - 1].formation !== f.formation) {
+        const end = F.findIndex((h, j) => j > k && h.formation !== f.formation);
+        const b = document.createElement('div');
+        b.className = 'band';
+        b.style.left = `${(k / total) * 100}%`;
+        b.style.width = `${(((end < 0 ? F.length : end) - k) / total) * 100}%`;
+        b.textContent = f.formation;
+        b.onclick = () => {
+          tau = k;
+          following = false;
+        };
+        bands.appendChild(b);
+      }
+    });
+    $('seek').max = String(Math.max(0, F.length - 1));
+  }
+  drawBands();
   $('seek').oninput = (e) => {
     tau = Number(e.target.value);
+    following = false;
   };
   $('play').onclick = () => {
     playing = !playing;
@@ -358,10 +366,39 @@
   };
   $('size').oninput = (e) => {
     scale = Number(e.target.value);
+    scaleByHand = true;
   };
   for (const v of Object.keys(views)) if ($(`v-${v}`)) $(`v-${v}`).onclick = views[v];
-  if (!hasDrone) $('v-camera').style.display = 'none';
+  if (!hasDrone && !RUN.live) $('v-camera').style.display = 'none';
   else views.camera();
+
+  // Live: frames come over /frames as the world writes them. The player
+  // follows the newest unless you scrub back; "live" brings it to the edge.
+  let following = !!RUN.live;
+  if (RUN.live) {
+    $('live').style.display = '';
+    $('live').onclick = () => {
+      following = true;
+      if (!playing) $('play').click();
+    };
+    const src = new EventSource('frames');
+    let lastFormation = null;
+    src.onmessage = (e) => {
+      const f = JSON.parse(e.data);
+      addFrame(f);
+      if (f.cam) hasDrone = true;
+      if (f.formation !== lastFormation || F.length % 25 === 0) drawBands();
+      lastFormation = f.formation;
+    };
+    src.addEventListener('end', () => {
+      src.close();
+      RUN.live = false;
+      $('live').textContent = 'ended';
+      drawBands();
+    });
+  } else {
+    $('live').style.display = 'none';
+  }
 
   // Drag to orbit, wheel to come nearer.
   let drag = null;
@@ -402,7 +439,7 @@
 
   // A link can open at a moment and a view: #t=<seconds>&view=<audience|side|top|orbit>&size=<n>&paused
   const want = new URLSearchParams(location.hash.slice(1));
-  if (want.has('t')) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000) / RUN.tick));
+  if (want.has('t') && !RUN.live) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000) / RUN.tick));
   {
     // Open already framed on that moment's formation.
     const f = fit[Math.floor(tau)] ?? fit.find(Boolean);
@@ -414,7 +451,10 @@
   }
   if (views[want.get('view')]) views[want.get('view')]();
   else if (want.has('view')) console.warn(`no view '${want.get('view')}'`);
-  if (want.has('size')) $('size').value = String((scale = Number(want.get('size'))));
+  if (want.has('size')) {
+    $('size').value = String((scale = Number(want.get('size'))));
+    scaleByHand = true;
+  }
   if (want.has('paused')) $('play').click();
 
   let then = performance.now();
@@ -422,9 +462,12 @@
     // A frame's time can come before the one the page started with.
     const dt = Math.max(0, Math.min(0.25, (now - then) / 1000));
     then = now;
-    if (playing) {
+    if (playing && F.length) {
       tau += (dt * 1000 * speed) / RUN.tick;
-      if (tau >= F.length - 1) tau = 0;
+      // Live, the newest frame is the edge: wait there, a frame behind, for the next.
+      const edge = Math.max(0, F.length - 2);
+      if (RUN.live && (following || tau > edge)) tau = following ? Math.min(Math.max(tau, edge - 1), edge) : edge;
+      else if (!RUN.live && tau >= F.length - 1) tau = 0;
     }
     if (cam.spin) cam.yaw += dt * 0.12;
     // Ease the camera toward the formation in the air now.
@@ -435,6 +478,7 @@
       size += (f.size - size) * e;
       cam.dist = size * DIST * (cam.spin ? 1.15 : 1);
     }
+    if (!scaleByHand && scale !== autoScale()) $('size').value = String((scale = autoScale()));
     draw();
     requestAnimationFrame(loop);
   }
