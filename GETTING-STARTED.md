@@ -103,7 +103,7 @@ Flags that work on every demo with people:
 | `--open` | open each person's desk page in your browser |
 
 The colony takes `--ants <n>`, `--seconds <s>` and `--seed <n>` (0 draws a
-fresh map every take); quorum takes `--tie`.
+fresh map every take), and `--export <name>` and friends (README, "Exporting a colony run"); quorum takes `--tie`.
 
 Every run leaves its trace, live stream and stderr under `runs/<demo>/`.
 
@@ -236,10 +236,10 @@ command again — only the ants' own threshold rolls and their picks run on live
 `Math.random`, so exact delivery counts wobble a little between takes. The
 numbers in parentheses below came from one seed-11 take.
 
-1. The map, nobody in charge. The 3D view opens on the nest, its ants as small dots on a shell around it, every food at its real walking distance (the network file gives each neuron its place, `at`), the clock off to one side. Forty ants, seven patches, one nest — no neuron assigns work.
+1. The map, nobody in charge. The 3D view opens on the nest, its ants one counted entry on one spot above it, every food at its real walking distance (the network file gives each neuron its place, `at`), the clock off to one side. Forty ants, seven patches, one nest — no neuron assigns work.
 2. Trails strengthen as the glow builds. The first returns lay the engine's ground (the network file's `ground` block): links glow toward green with the pheromone on their patch, aged down live as it evaporates. Delivered food is drummed to every ant; watch the nest's answer pulse out along its spokes, and pairs of ants leave together.
 3. The near patch runs dry, the trail goes dark, wasted trips are counted. Berries carries 60 units and the pile-up drains it. The first arrival to find nothing is said once — `berries ran dry at 33 s: 1 wasted trip so far` — and the nest lays −0.5: the glow falls through 0 and the link goes dark while the later arrivals still land there, each one counted (this seed: 42 wasted trips).
-4. Nestmates recruited — pulses along the short ant-ant links. A return whose route the engine draws onto one of the ant's three nearest-ant links reads as a pulse along it, and the idle nestmate takes the same patch at once (the busy one ignores it).
+4. Nestmates recruited — through the nest's drum. There are no ant-to-ant links (the engine has none for the copies of a counted entry); the nest's answer goes to every ant, and an idle ant that hears it rolls its threshold and sets out for the drummed patch (the busy ones ignore it).
 5. A seeded drop appears, the traffic crosses the map. The three drop sites drawn from seed 11 surface one by one (33.9 s, 35.7 s and 43.3 s under this seed); the first trip that finds one lays its trail, and the drums pull walkers across the map to it (this seed: 10 deliveries drawn from drop-1, 3 from drop-2, 0 from drop-3).
 6. The eager ants do several times the reluctant ones' trips. The report's last table splits per ant: `the eagerest third (threshold 2.0-5.7) averaged 16.0, the most reluctant third (10.3-14.0) 2.8` — thresholds deciding who works, not a scheduler.
 7. The settle line. The report closes on `the colony settled at 63 s on honeydew - every delivery home, hunger at rest.` — the last delivery's second and patch, above the count of ground writes the nest laid.

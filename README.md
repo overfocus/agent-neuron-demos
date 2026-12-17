@@ -37,7 +37,7 @@ stderr and in its trace.
 | `refunds` | Paying is an effect. Large refunds wait for a person. A resubmitted request mid-payment does not cut the payment; its answer is recorded but not forwarded, and the duplicate returns the first payment's result. A payment that crashes after the money moved is `unknown`, and a reconcile run asks the ledger. |
 | `oncall` | A decision that goes stale before it is made: a newer alert for the same service withdraws the waiting ask from the desk, the late answer is refused, and the new ask takes its place. |
 | `companies` | Four engines playing two companies: our quay office's run, the pilot office's whole team behind one wrapper (their own engine), the pilot office's dispatch desk (their second engine, where our hire is placed and committed as an effect), and the chart room (their supplier, one node of their graph). The hire crosses two company boundaries and comes back composed with every mark; Kit decides on our desk, which the partners never see. The house rules never name a company - the run's peers file is the whole deployment. On ARR-2 the dispatch desk goes dark mid-hire: an effect that started and does not resolve is unknown, never guessed, never retried; their team answers anyway with their own desk dark, our ledger keeps every arrival, and Kit holds. Take two: no peers file at all - the same house rules rebuild in-house and both vessels clear. |
-| `colony` | *n* ants, food and a nest, with no one in charge. Each ant is its own long-lived neuron with its own response threshold; it forages when the colony is hungry enough for it. The trail is the engine's: the network file's `ground` has the nest lay pheromone per delivery, the engine evaporates it, and every return that names no `to` is routed by its draw - the strong trail, or the base mass's leak to a nearest ant. The nest answers every arrival to every ant (the colony's drumbeat), and an idle recruited ant takes the trip at once. The network file places every neuron (`at`), so the view is a map, and the ants walk it. The nearest food runs out and a new patch appears on the other side; seeded drop sites surface part-way under `--seed` (default 11: same seed, same take; 0: a fresh map every run). |
+| `colony` | *n* ants, food and a nest, with no one in charge. The ants are one entry `a` with `count` (agent-neuron v0.14.0 or later) on one http server, the foods beside them, each ant with its own response threshold from its number (eager to reluctant); it forages when the colony is hungry enough for it. The trail is the engine's: the network file's `ground` has the nest lay pheromone per delivery, the engine evaporates it, and every trip is routed by its draw - the strong trail, or the base mass's leak to another food. There are no ant-to-ant links (the engine has none for copies): the nest answers every arrival to every ant (the colony's drumbeat), and an idle ant that hears it rolls its threshold and sets out. The nearest food runs out and a new patch appears on the other side; seeded drop sites surface part-way under `--seed` (default 11: same seed, same take; 0: a fresh map every run). The default is 24 ants and 45 s; `--ants 200 --seconds 75` is the showcase (the stocks scale with the colony). The run has a 3D player of its own (`runs/colony/player.html`) and `--export <name>` writes `runs/colony-export/<name>/` for a host page to show (see "The colony's own view" and "Exporting a colony run"). |
 | `feed` | One board, *n* identical agents, and a feed for each. Broadcast against a scored feed on the same posts: in broadcast the board's answer names no `to` and every agent sees every post; in the feed it names the *k* agents with the best record on the post's topic, plus one at random. Every agent is the same program, one long-lived process with its own notebook, and takes a post up more readily the more it has done that topic before. At 24 agents and 240 posts the feed shows each agent 40 posts instead of 240, the same post is taken up twice or more 431 times instead of 2,163, 2% of posts go untaken, and 7 of the 8 topics grow a specialist (1 in broadcast) (agent-neuron decision 0028). At 120 agents broadcast shows 36,000 posts in about 3 seconds. In agent-neuron-viz (`?attach`) it is drawn as a swarm: posts as particles in their topic's colour, specialists drifting into clusters. |
 | `swarm` | *n* drones flying a show of 3D formations (wall, sphere, helix, wave, ring, chevron, `text=WORDS`, land, or your own slots in a JSON file), each drone with a heading and a light. Each drone is an `http` neuron of its own and decides its own flight: to its slot, turning to its heading, tilting as a quadcopter does, keeping 3 m clear. A `world` serve neuron keeps where every drone is (the shared spatial state the engine does not have); a `camera` neuron is a camera drone flying each formation's shot (audience, side, top, orbit, follow, flyby). `--live` serves the 3D view as it flies; `--direct` makes it yours to fly: a live run (`--inputs -`) where each formation you pick on the page is planned by the world from wherever the drones are, mid-flight too; `runs/swarm/player.html` replays it, through the camera drone or an orbit camera. `--export <name>` writes `runs/swarm-export/<name>/` for a host page to show (see "Exporting a swarm run"). The drones' answers to a tick come back to the world as one call (`gather`, agent-neuron v0.13.0 or later, decision 0031): 1,233 drones at 5 ticks a second report every tick, none late, with about one world call a tick instead of 1,234. The drones are one entry with `count` and two `group` links (agent-neuron v0.14.0 or later), not 1,233 entries and 2,466 links. Three ways to run the drones, flown the same (`--drones-as`, `--peers`): `http` (default), each drone a URL on a radio host; `serve`, every drone served by one shared `serve` program (`drone.neuron.json`, `share: true`, agent-neuron v0.15 or later: one process, each drone's memory kept by the line's `as`); and `serve --peers n`, the drones in `n` ranges placed on `n` loopback `neuron-engine peer --serve` workers this demo starts and stops (agent-neuron decision 0032: one process and one connection a peer). |
 
@@ -62,6 +62,9 @@ npm run demo quorum                   # prints a desk link per person: open them
 npm run demo quorum -- --headless     # the invented people answer through the same desk API
 npm run demo backlog -- --headless
 npm run demo colony -- --ants 40 --seconds 60
+npm run demo colony -- --ants 200 --seconds 75 --export colony-200   # and write runs/colony-export/colony-200/ (a 3D player, the run, the events)
+npm run demo colony -- --export-only colony-200      # export the last run (runs/colony/) again, under another name
+npm run demo colony -- --export-refresh colony-200   # an export again without its run: only the player and the hint are rewritten
 npm run demo feed                     # broadcast, then the feed: 24 agents, 240 posts, the table at the end
 npm run demo feed -- --agents 100 --posts 400 --mode feed
 npm run demo swarm                    # 50 drones, the built-in show, the table and runs/swarm/player.html
@@ -133,6 +136,69 @@ On a phone (a frame at most 560 px wide) the player's controls are one row (play
 speed, and a "views" button that opens the camera buttons and the size slider over the
 canvas), every control at least 40 px high, and the figures line breaks between figures. Touch:
 drag to orbit, pinch to zoom, tap to pick (a drone within 28 px of the finger).
+
+### The colony's own view
+
+`runs/colony/player.html` (every run writes it) plays the colony on a tilted 3D ground, plain canvas,
+no libraries: the nest mound at the centre, every food a pile that shrinks with its stock (a drop
+site appears with a pulse), the trail from the nest to each food glowing with the engine's ground
+value at that moment and fading as it evaporates, and the ants as small figures walking out, and
+coming home carrying a crumb in the food's colour. The HUD says the time, the deliveries so far,
+the food most delivered over the last 10 seconds, and the ants out.
+
+Nothing in it is simulated apart from the run. `colony.json.gz` is derived from the engine's stream:
+an ant's trip message to a food is when it set out, the food's answer (the food is an http neuron
+that holds its call for the walk out and the walk home) is the delivery reaching the nest, and the
+ground events are the trail. The player works out where each ant is at `t` from its trips (nest to
+food, food to nest, idle ants milling near the nest). Orbit by drag, pinch or wheel; the buttons
+`low` (the default), `side`, `top` and `orbit`; tap or click an ant to pick it, and `follow` chases
+it at ground level.
+
+The player takes its run as the swarm's does: `player.html?frames=<url>` (JSON or `.json.gz`;
+default `./colony.json.gz`), `view=low|side|top|orbit`, `t=<seconds>`, `size=<n>`, `paused`,
+`embed=1` (no timeline or buttons). While the file downloads a dark pane says "Loading the colony... NN%".
+Held in a page (an iframe) it speaks postMessage, `'*'`, as the swarm's player does, with ants named `a-N`:
+
+- host to player `{type: 'clock', t, playing, rate}`: `t` is ms of the run's clock, the engine stream's
+  `t` axis (`t0` in the file). The player runs its own clock from there until the next message.
+- player to host `{type: 'clock-seek', t}` when a person scrubs the player's own timeline (not with `embed=1`).
+- `{type: 'neuron-select', id}` both ways, `id` an ant (`a-N`) or `null`.
+- host to player `{type: 'follow', id}`: pick that ant and chase it, at ground level behind it, its
+  heading eased; `null` ends the chase. Only from the parent window. A pick that is cleared, a drag,
+  the wheel or a pinch, a view button or Escape also end it.
+- player to host `{type: 'ready'}` once it is listening (its run has loaded), so the host can send its
+  clock, pick and follow again.
+- player to host `{type: 'follow', id: null}` when a chase ends in the player itself; a chase the host
+  ended is not echoed.
+
+On a phone (a frame at most 560 px wide) the controls are one row (play, timeline, speed and a "views"
+button that opens the camera buttons and the ant size), every control at least 40 px high; the ants are
+drawn larger; tap picks an ant within 28 px of the finger.
+
+### Exporting a colony run
+
+`--export <name>` (after the run) or `--export-only <name>` (the last run in `runs/colony/`) writes
+`runs/colony-export/<name>/`: `player.html` + `viewer.js`, `colony.json.gz`, `network.json` (as the engine's
+`describe_network` gives it over MCP, each ant copy named, with `copyOf`), `events.jsonl.gz` (the stream
+slimmed to what a trace event needs: all non-ant traffic, the ground's writes, and one ant in `--export-sample` k,
+default the viz hint's; an ant's answer and its forwarded signal say `food` = the food the trip actually went to, read from the signal whose `cause` is the answer's id, since the engine's draw decides that and the ant only names the food it meant; `meant` keeps the one it named when it differs; an answer the draw sent nowhere stays as the ant said it), `tally.jsonl.gz` (the engine's tally of the run, agent-neuron v0.15.0 or later;
+`--tally-every <ms>`, default 1000), `hint.json` (`vizHint`, title, args, ants) and `facts.json` (ants, duration,
+deliveries, trips, wasted trips, when berries ran dry, when the honeydew was found, drops found, and from the
+tally the ant calls a second and their median and max ms, a tick or a drum reaching an ant to its answer).
+
+`colony.json.gz` (`v: 1`, times in ms of the run's clock): `{ants, tick, t0, end, evaporate, nest: {x, y},
+hint, foods: [{id, x, y, stock, appears_ms, distance}], trips: [[ant, food, leave, at, home, delivered]],
+ground: [[t, food, v]], stock: [[[t, left]]]}`. A trip is an ant (a number, a-N) and a food (an index into `foods`):
+`leave` when its message set out, `home` when the food answered (the delivery at the nest), `at` the middle
+(the way out and the way home are the same length), `delivered` 0 when the patch was empty. `ground` is each of the
+nest's writes to the engine's ground, the value then (it evaporates `evaporate` a second after), `stock` per food
+what its answer said was left at the time an ant took a unit. About 26 KB for 200 ants over 75 s.
+
+`hint.json` (`vizHint`) says how a viz should draw it: hub `nest`, key `food` (and the food keys),
+`cluster: true` (ants drift to the food they take most), `follow: 'agent'`, `noun: 'ant'`, and the words for a
+caption: `doing: 'carrying'`, `answers: 'trips'`, `lateness: false`, `keyLabel: 'food'`
+("a-12 . carrying seeds . 7 trips"). `--export-refresh <name>` rewrites `player.html`, `viewer.js` and the hint's viz
+fields without the run; `sample`, title, args, the run, events, tally and facts stay.
 
 ### Watching in 3D
 

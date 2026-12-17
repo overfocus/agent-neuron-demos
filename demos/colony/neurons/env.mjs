@@ -29,3 +29,11 @@ export function writeEnv(env) {
   fs.writeFileSync(tmp, JSON.stringify(env));
   fs.renameSync(tmp, FILE());
 }
+
+let cached = { at: -1e9, env: null };
+/** readEnv for a server that is asked thousands of times a second: the file is read at most every 100 ms; the hunger still grows to `now`. */
+export function readEnvCached(now = Date.now()) {
+  if (now - cached.at > 100) cached = { at: now, env: readEnv(now) };
+  const e = cached.env;
+  return { ...e, hunger: Math.min(20, e.hunger + (GROWTH * Math.max(0, now - e.at)) / STEP_MS) };
+}

@@ -1,34 +1,47 @@
 // The colony: n ants, a few food sources, a nest, and no one in charge.
 //
 //   npm run demo colony                          24 ants, 45 seconds
-//   npm run demo colony -- --ants 40 --seconds 60
+//   npm run demo colony -- --ants 200 --seconds 75
+//   npm run demo colony -- --ants 200 --seconds 75 --export colony-200   and write runs/colony-export/colony-200/
+//   npm run demo colony -- --export-only colony-200      the last run (runs/colony/), exported again
+//   npm run demo colony -- --export-refresh colony-200   an export again without its run: only the player and the hint
 //
-// Every ant is its own long-lived process (a serve neuron) with its own
-// response threshold. The trails live in the ENGINE now (agent-neuron
-// decision 0012): the network file declares a ground block and the nest lays
-// on the delivered food's place through its answer's add; the engine
-// evaporates each place (0.25 a second) and routes every return that names no
-// `to` along one link by max(0, base + ground[to])^power - the strong trail's
-// food, or, through the tiny base mass on links whose place has no deposit,
-// now and then a nearest nestmate. That leak is recruitment; an idle one
-// follows to the same food at once, skipping its own threshold, and never
-// re-broadcasts. The nest answers EVERY arrival to every ant - the colony's
-// drumbeat: the true stock and its route. A forager leaves without choosing:
-// its rumour of the colony's drum is the only hint it names, and the draw
-// decides. The nearest food runs out; a new patch appears halfway through.
-// Watch the traffic move.
+// The ants are ONE counted entry `a` (agent-neuron v0.14.0 or later, SPEC 2.11):
+// the engine makes it the neurons a-0 ... a-<n-1>, each an http neuron on one
+// radio host (neurons/host.mjs) - one server for every ant, as the swarm's drones
+// have - and each decides alone, by its own response threshold from its number
+// (eager 2 to reluctant 14). The trails live in the ENGINE (agent-neuron decision
+// 0012): the network file declares a ground block and the nest lays on the
+// delivered food's place through its answer's add; the engine evaporates each
+// place (0.25 a second) and routes every return that names no `to` along one
+// link by max(0, base + ground[to])^power - the strong trail's food, or, through
+// the base mass on links whose place has no deposit, now and then another
+// food. An ant's answer names no `to` (an http answer has no envelope), so the
+// draw routes every trip. There are no ant-to-ant links: the engine has none for
+// copies (SPEC 2.11). Recruitment runs through the nest's drum: the nest answers
+// EVERY arrival to every ant (nest -> a, a group link) - the colony's drumbeat,
+// the true stock and its route - and an idle ant that hears it rolls its
+// threshold and sets out. The nearest food runs out; a new patch appears a
+// quarter in. Watch the traffic move.
+//
+// The foods are http neurons on the same host: a food holds its call for the
+// walk out and the walk home, so the delivery reaches the nest when the ant does,
+// and the stream says when each ant set out and when it came home (colony.json.gz
+// is derived from it; the player in 3D draws it, see export.mjs).
 //
 // Three more patches, the drop sites, are drawn by mulberry32 from --seed
 // (default 11): distance 500-1400 ms, stock 200-400, an angle anywhere round
 // the nest, and an appear time inside 0.3-0.8 of the run. Same seed, same
 // schedule, so takes and tests reproduce; --seed 0 means an unseeded draw: a
-// different map every take.
+// different map every take. The stocks scale with the colony (n / 24, at least
+// 1): a bigger colony needs a bigger larder to tell the same story.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
 import { readEnv } from './neurons/env.mjs';
+import { startHost, thetaOf } from './neurons/host.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const N = (f) => path.join(HERE, 'neurons', f);
@@ -38,8 +51,8 @@ const EVAPORATE = 0.25; // per second, in the network file's ground block
 export const meta = {
   name: 'colony',
   title: 'The colony: n ants, food, and no one in charge',
-  about: 'Response thresholds, recruitment and evaporation, with every ant its own neuron, the trail kept as the engine\'s ground and the nest\'s drumbeat as the only shared news.',
-  variants: ['--ants <n>', '--seconds <s>', '--seed <n>'],
+  about: 'Response thresholds, recruitment and evaporation, with the ants one counted entry on one server, the trail kept as the engine\'s ground and the nest\'s drumbeat as the only shared news; and a 3D player of the run.',
+  variants: ['--ants <n>', '--seconds <s>', '--seed <n>', '--export <name>', '--export-only <name>', '--export-refresh <name>', '--tally-every <ms>', '--export-sample <k>'],
 };
 
 /**
@@ -86,60 +99,40 @@ const drawDrops = (seed) => {
   }));
 };
 
-/** Where each neuron sits (decision 0011's `at`): the nest at the origin, food at its distance, ants on a shell round the nest. */
-function mapOf(antIds, foods) {
-  const at = { nest: [0, 0, 0], clock: [-1100, 900, -200] };
+/** Where each neuron sits (decision 0011's `at`): the nest at the origin, food at its distance. The ants are one entry: one place, just over the nest. */
+function mapOf(foods) {
+  const at = { nest: [0, 0, 0], clock: [-1100, 900, -200], a: [0, 0, 90] };
   for (const f of foods) {
     const a = (f.angle * Math.PI) / 180;
     at[f.id] = [round(f.distance * Math.cos(a)), round(f.distance * Math.sin(a)), 0];
   }
-  // A Fibonacci shell: evenly spread, the same every run.
-  const n = antIds.length;
-  antIds.forEach((id, i) => {
-    const y = n === 1 ? 0 : 1 - (2 * i) / (n - 1);
-    const r = Math.sqrt(1 - y * y);
-    const phi = i * Math.PI * (3 - Math.sqrt(5));
-    at[id] = [round(90 * r * Math.cos(phi)), round(90 * y), round(90 * r * Math.sin(phi))];
-  });
   return at;
 }
 
-/**
- * Each ant's three nearest ants on the shell (Euclidean in the map's coords):
- * the links a forager's return leaks along into recruitment. A pair may be
- * declared both ways - the k-nearest sets of two neighbouring ants usually
- * name each other.
- */
-function nearestOf(at, antIds, k = 3) {
-  const d = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-  return Object.fromEntries(
-    antIds.map((a) => [
-      a,
-      antIds
-        .filter((b) => b !== a)
-        .map((b) => [d(at[a], at[b]), b])
-        .sort((x, y) => x[0] - y[0])
-        .slice(0, k)
-        .map(([, b]) => b),
-    ]),
-  );
+/** The ants' neuron ids, as the engine names the copies of the counted entry `a`. */
+export const antIdsOf = (n) => Array.from({ length: n }, (_, i) => `a-${i}`);
+
+/** The food ids every run has: the four named, and the three drop sites. */
+export const FOOD_IDS = [...FOODS.map((f) => f.id), 'drop-1', 'drop-2', 'drop-3'];
+
+/** The stocks scale with the colony: n / 24 and at least 1, so the same story is told at 200 ants. */
+export const larder = (ants) => Math.max(1, ants / 24);
+
+/** The foods of a run: the four, and the drops of its seed, stocks scaled to the colony. */
+export function foodsOf(ants, seed) {
+  const k = larder(ants);
+  return [...FOODS, ...drawDrops(seed)].map((f) => ({ ...f, stock: Math.round(f.stock * k) }));
 }
 
-export function buildNetwork(dir, ants, seconds, seed = 11) {
-  const drops = drawDrops(seed);
-  const foods = [...FOODS, ...drops];
-  const names = foods.map((f) => f.id).join(',');
-  const dists = foods.map((f) => f.distance).join(',');
-  const antIds = Array.from({ length: ants }, (_, i) => `ant-${String(i + 1).padStart(2, '0')}`);
-  // Thresholds spread from eager (2) to reluctant (14): a colony of
-  // individuals, not copies.
-  const theta = (i) => (ants === 1 ? 6 : 2 + (12 * i) / (ants - 1)).toFixed(1);
-  const at = mapOf(antIds, foods);
-  const neighbours = nearestOf(at, antIds);
+export function buildNetwork(dir, ants, seconds, seed = 11, port = 0) {
+  const foods = foodsOf(ants, seed);
+  const drops = foods.filter((f) => f.id.startsWith('drop-'));
+  const antIds = antIdsOf(ants);
+  const at = mapOf(foods);
   const net = {
-    version: 0,
+    version: '0.14',
     name: 'colony',
-    description: `${ants} ants, ${foods.length} food sources (three of them drop sites, drawn by seed ${seed}), one nest. No neuron assigns work: each ant decides by its own threshold against the colony's hunger, and its return is routed by the engine's ground - the nest lays pheromone per delivery, the engine evaporates it and picks the trail, with the ants' short links kept at the tiny base mass for the odd leak into recruitment. Every arrival is drummed to every ant.`,
+    description: `${ants} ants, ${foods.length} food sources (three of them drop sites, drawn by seed ${seed}), one nest. No neuron assigns work: each ant decides by its own threshold against the colony's hunger, and its trip is routed by the engine's ground - the nest lays pheromone per delivery, the engine evaporates it and picks the trail. Every arrival is drummed to every ant.`,
     ground: {
       // The pheromone as the engine keeps it (decision 0012). The nest's
       // answer names the place (payload food) and the amount (add: 600 over
@@ -157,33 +150,35 @@ export function buildNetwork(dir, ants, seconds, seed = 11) {
     neurons: [
       { id: 'clock', description: `A tick every ${TICK_MS} ms: each ant's moment to decide.`, at: at.clock, source: true },
       { id: 'nest', at: at.nest, description: 'Feeds on deliveries and lays pheromone on the trail each came from (more for a shorter trip). Marks a trail dead when an arrival finds its patch empty. Answers every arrival to every ant - the colony\'s drumbeat: the true stock and its route. Hunger and the food notes live on env.json; the trail itself is the ground above.', serve: ['node', N('nest.mjs'), antIds.join(',')], env: ['COLONY_DIR'] },
-      ...antIds.map((id, i) => ({
-        id,
-        at: at[id],
+      {
+        id: 'a',
+        at: at.a,
+        // n ants, a-0 ... a-<n-1>; {i} is each one's number, from which the host takes its threshold.
+        count: ants,
         // maxHops 6: on the SPEC's 2(d-1) arithmetic each neuron on a path
         // adds two hops (reply, then forward). A tick is hops 0 (depth 1),
-        // a leak the draw sends along an ant-ant link lands at hops 2, and
-        // the nest's drumbeat rides hops 6: clock-ant, ant-food, food-nest,
-        // nest-ant. Drums born of a recruited ant's trip come back at hops
-        // 8 and 12 and die on this limit: only the foragers' returns drum.
+        // the trip lands at the food at hops 2, the delivery at the nest at 4,
+        // and the nest's drumbeat rides hops 6 back to the ants. The drums
+        // born of a recruited ant's trip come back at hops 12 and die on this
+        // limit: only the foragers' returns drum.
         maxHops: 6,
-        description: `An ant with response threshold ${theta(i)}: forages when the colony is hungry enough for it, answers the patch it last heard the colony drum about, and lets the engine's ground pick where its return goes - the strong trail, or, through the base mass, a leak to a nearest ant (an idle one follows at once).`,
-        serve: ['node', N('ant.mjs'), id, theta(i), names, dists, antIds.join(','), (neighbours[id] ?? []).join(',')],
-        env: ['COLONY_DIR'],
-      })),
+        description: 'An ant: forages when the colony is hungry enough for its own response threshold (from its number), goes to the food it last heard the colony drum about, and lets the engine\'s ground pick where its trip goes - the strong trail, or, through the base mass, now and then another food.',
+        http: `http://127.0.0.1:${port}/a/{i}`,
+        timeout: 5000,
+      },
       ...foods.map((f) => ({
         id: f.id,
         at: at[f.id],
-        description: `Food, ${f.about}: ${f.stock} units, ${f.distance} ms from the nest${f.appears ? `, appears at ${Math.round(f.appears * seconds)} s` : ''}.`,
-        serve: ['node', N('food.mjs'), f.id, String(f.stock), String(Math.round(f.appears * seconds * 1000)), String(f.distance)],
+        description: `Food, ${f.about}: ${f.stock} units, ${f.distance} ms from the nest${f.appears ? `, appears at ${Math.round(f.appears * seconds)} s` : ''}. Holds an ant's call for its walk out and its walk home.`,
+        http: `http://127.0.0.1:${port}/f/${f.id}`,
+        timeout: 2 * f.distance + 6000,
       })),
     ],
     links: [
-      ...antIds.map((a) => ({ from: 'clock', to: a })),
-      ...antIds.flatMap((a) => (neighbours[a] ?? []).map((b) => ({ from: a, to: b }))),
-      ...antIds.flatMap((a) => foods.map((f) => ({ from: a, to: f.id }))),
+      { from: 'clock', to: 'a', group: true },
+      ...foods.map((f) => ({ from: 'a', to: f.id, group: true })),
       ...foods.map((f) => ({ from: f.id, to: 'nest' })),
-      ...antIds.map((a) => ({ from: 'nest', to: a })), // the drumbeat's legs
+      { from: 'nest', to: 'a', group: true }, // the drumbeat's legs
     ],
   };
   const file = path.join(dir, 'colony.network.json');
@@ -195,148 +190,261 @@ export function buildNetwork(dir, ants, seconds, seed = 11) {
     file,
     inputs,
     antIds,
-    theta,
     foods,
     ground: { evaporate: EVAPORATE },
     drops: drops.map((d) => ({ id: d.id, appear: Math.round(d.appears * seconds * 10) / 10 })),
   };
 }
 
+/**
+ * How agent-neuron-viz (attach mode) should draw a run: as a swarm about the nest,
+ * each ant coloured by the food it carries (cluster: ants drift to the food they take
+ * most), one ant in `sample` of a big run's traffic sent to the page; and the words
+ * a caption uses ("a-12 . carrying seeds . 7 trips").
+ */
+export const vizHint = (ants) => ({ hub: 'nest', key: 'food', keys: FOOD_IDS, cluster: true, sample: Math.max(1, Math.ceil(ants / 25)), follow: 'agent', noun: 'ant', doing: 'carrying', answers: 'trips', lateness: false, keyLabel: 'food' });
+
+/** The viewer's page around a run; `scripts` is what follows the markup. */
+export function page(scripts, title) {
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0d0a;color:#d8dccf;font:13px system-ui,sans-serif;overflow:hidden}
+#c{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent}
+#hud{position:absolute;left:16px;top:12px;pointer-events:none}
+#name{font-size:22px;font-weight:600;letter-spacing:.04em;color:#fff}
+#info{opacity:.8;margin-top:4px;font-variant-numeric:tabular-nums}
+#info span{display:inline-block;margin-right:1.2em}
+#chase{color:#fff;margin-top:4px}
+#views{display:contents}
+#more{display:none}
+#follow.on{border-color:#e6b84c;background:#4a3a14;color:#fff}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:10px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#seek{flex:1;min-width:160px}
+#bands{position:relative;height:34px;margin-top:6px}
+.band{position:absolute;top:0;height:16px;border-left:1px solid rgba(255,255,255,.4);padding-left:4px;font-size:11px;opacity:.8;overflow:hidden;white-space:nowrap;cursor:pointer}
+button,select{background:#232a1f;color:inherit;border:1px solid #444e3c;border-radius:5px;padding:4px 10px;font:inherit}
+label{opacity:.8}
+@media (pointer:coarse){button,select{min-height:40px;min-width:40px}#seek{height:40px}}
+/* a narrow frame (a phone, or the site's 280 to 350 px player): one row, the views behind a toggle */
+@media (max-width:560px),(max-height:480px) and (pointer:coarse){
+#hud{left:10px;top:8px;right:76px}
+#name{font-size:18px}
+#info{font-size:11px}
+#info span{margin-right:.8em}
+#bar{padding:6px 8px 8px}
+#row{flex-wrap:nowrap;gap:6px}
+button,select{min-height:40px;min-width:40px;padding:0 8px}
+#seek{flex:1;min-width:0;height:40px}
+#bands{display:none}
+#more{display:block}
+#views{display:none;position:absolute;left:8px;right:8px;bottom:100%;margin-bottom:4px;padding:6px;gap:6px;grid-template-columns:repeat(3,1fr);background:rgba(24,30,20,.95);border:1px solid #444e3c;border-radius:8px}
+#bar.open #views{display:grid}
+#views label{grid-column:1/-1;display:flex;gap:8px;align-items:center;min-height:40px}
+#views label input{flex:1;height:40px;min-width:0}
+#follow{position:fixed;right:8px;top:8px}
+}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="name"></div><div id="info"></div><div id="chase"></div></div>
+<div id="bar"><div id="row">
+<button id="play">pause</button><input id="seek" type="range" min="0" value="0">
+<select id="speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+<button id="more" aria-label="camera views">views</button>
+<span id="views"><button id="v-low">low</button><button id="v-side">side</button><button id="v-top">top</button><button id="v-orbit">orbit</button>
+<label>ant size <input id="size" type="range" min="1" max="12" step="0.5" value="4"></label></span>
+<button id="follow" aria-pressed="false" style="display:none">follow</button>
+</div><div id="bands"></div></div>
+${scripts}
+</body></html>`;
+}
+
+/** The page with the run inline (runs/colony/player.html). */
+function inline(run, title) {
+  const viewer = fs.readFileSync(path.join(HERE, 'viewer.js'), 'utf8');
+  return page(`<script>const RUN=${JSON.stringify(run)};</script>\n<script>${viewer.replace(/<\/script/gi, '<\\/script')}</script>`, title);
+}
+
 const flag = (flags, name, dflt) => {
   const i = flags.indexOf(name);
-  return i >= 0 && flags[i + 1] ? Number(flags[i + 1]) : dflt;
+  return i >= 0 && flags[i + 1] !== undefined ? flags[i + 1] : dflt;
+};
+const num = (flags, name, dflt) => {
+  const v = Number(flag(flags, name, dflt));
+  return Number.isFinite(v) ? v : dflt;
 };
 
+/** Print what an export wrote. */
+function exported(r, say) {
+  say(`exported ${r.dir}`);
+  for (const [f, b] of Object.entries(r.sizes)) say(`  ${f.padEnd(18)}${(b / 1024).toFixed(1).padStart(9)} KB`);
+  return r;
+}
+
 export async function main({ flags = [], say = console.log } = {}) {
-  const ants = Math.max(1, Math.min(200, flag(flags, '--ants', 24)));
-  const seconds = Math.max(5, Math.min(600, flag(flags, '--seconds', 45)));
-  const seedReq = flag(flags, '--seed', 11);
-  const seed = Number.isFinite(seedReq) && seedReq >= 0 ? Math.floor(seedReq) : 11; // 0: an unseeded draw
+  const { exportRun, refreshExport, colonyFromStream, writeColony } = await import('./export.mjs');
+  const x = { sample: flag(flags, '--export-sample', undefined), say };
+  if (flags.includes('--export-refresh')) return { code: 0, export: exported(refreshExport(flag(flags, '--export-refresh')), say) };
+  if (flags.includes('--export-only')) return { code: 0, export: exported(await exportRun(flag(flags, '--export-only'), x), say) };
+  const ants = Math.max(1, Math.min(500, Math.floor(num(flags, '--ants', 24))));
+  const seconds = Math.max(5, Math.min(600, num(flags, '--seconds', 45)));
+  const seedReq = num(flags, '--seed', 11);
+  const seed = seedReq >= 0 ? Math.floor(seedReq) : 11; // 0: an unseeded draw
+  const tallyEvery = num(flags, '--tally-every', 1000);
   const dir = runDir('colony');
-  process.env.COLONY_DIR = dir; // readEnv, for the progress lines
-  const { file, inputs, antIds, theta, foods, drops, ground } = buildNetwork(dir, ants, seconds, seed);
-  say(`${ants} ants, ${foods.length} food sources (3 of them drop sites drawn by seed ${seed}${seed === 0 ? ', unseeded: a different map every take' : ''}), ${seconds} s.`);
-  say(`  Foods: ${foods.map((f) => `${f.id} (${f.about})`).join('; ')}.`);
-
-  let lastShown = -1;
-  const groundState = new Map(); // place -> { v, at } from the stream's ground events
-  let groundWrites = 0;
-  const narrated = new Set(); // foods whose dry moment has been narrated once
-  const wasteSeen = new Map(); // emptied arrivals each food has answered, as seen
-  const foodIds = new Set(foods.map((f) => f.id));
-  const run = startRun({
-    name: 'colony',
-    title: meta.title,
-    dir,
-    network: file,
-    inputs,
-    env: { COLONY_DIR: dir },
-    ground,
-    walk: antIds,
-    onEvent: (ev) => {
-      if (ev.type === 'ground') {
-        groundWrites += 1;
-        groundState.set(ev.place, { v: ev.v, at: ev.t });
-        return;
-      }
-      if (ev.type === 'signal' && ev.from === 'clock') {
-        const sec = Math.floor(ev.t / 5000);
-        if (sec === lastShown) return;
-        lastShown = sec;
-        try {
-          const env = readEnv();
-          const now = ev.t;
-          const trails = foods
-            .map((f) => {
-              const g = groundState.get(f.id);
-              const aged = g ? g.v * Math.exp(-EVAPORATE * ((now - g.at) / 1000)) : 0;
-              return `${f.id} ${aged.toFixed(1).padStart(5)}`;
-            })
-            .join('  ');
-          const lefts = foods.map((f) => `${f.id} ${String(env.lefts?.[f.id] ?? '-')}`).join(' ');
-          say(`${String(sec * 5).padStart(3)} s  hunger ${env.hunger.toFixed(1).padStart(4)}  trails: ${trails}  stock: ${lefts}`);
-        } catch {
-          // the nest has not written yet
-        }
-        return;
-      }
-      // A food answering emptied: the first time, the patch went dry. Later
-      // ones are the wasted arrivals the final report counts from the log.
-      const d = ev.payload?.data;
-      if (ev.type === 'answer' && d?.emptied && foodIds.has(ev.from)) {
-        const n = (wasteSeen.get(ev.from) ?? 0) + 1;
-        wasteSeen.set(ev.from, n);
-        if (!narrated.has(ev.from)) {
-          narrated.add(ev.from);
-          say(`${ev.from} ran dry at ${Math.round(ev.t / 1000)} s: ${n} wasted trip${n === 1 ? '' : 's'} so far.`);
-        }
-      }
-    },
+  process.env.COLONY_DIR = dir; // the nest's and the host's env.json
+  const foodList = foodsOf(ants, seed);
+  const host = await startHost({
+    ants,
+    foods: foodList.map((f) => ({ id: f.id, distance: f.distance, stock: f.stock, appears: Math.round(f.appears * seconds * 1000) })),
   });
-  const { code } = await run.done;
+  try {
+    const { file, inputs, antIds, foods, drops, ground } = buildNetwork(dir, ants, seconds, seed, host.port);
+    say(`${ants} ants (one counted entry, one server), ${foods.length} food sources (3 of them drop sites drawn by seed ${seed}${seed === 0 ? ', unseeded: a different map every take' : ''}), ${seconds} s.`);
+    say(`  Foods: ${foods.map((f) => `${f.id} (${f.about}, ${f.stock})`).join('; ')}.`);
 
-  const deliveries = fs.existsSync(path.join(dir, 'deliveries.jsonl'))
-    ? fs.readFileSync(path.join(dir, 'deliveries.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
-    : [];
-  const t0 = run.started;
-  const windows = Math.ceil(seconds / 5);
-  say('');
-  say('Deliveries per 5 seconds, by food (the traffic moves when a trail runs dry or a better one appears):');
-  say(`  ${'s'.padStart(5)}  ${foods.map((f) => f.id.padStart(9)).join('')}  foragers`);
-  const table = [];
-  for (let w = 0; w < windows; w++) {
-    const inW = deliveries.filter((d) => Math.floor((d.t - t0) / 5000) === w);
-    const row = foods.map((f) => inW.filter((d) => d.food === f.id && !d.emptied).length);
-    table.push(row);
-    say(`  ${String(w * 5).padStart(5)}  ${row.map((n) => String(n).padStart(9)).join('')}  ${String(new Set(inW.map((d) => d.ant)).size).padStart(8)}`);
+    let lastShown = -1;
+    const groundState = new Map(); // place -> { v, at } from the stream's ground events
+    let groundWrites = 0;
+    let events = 0;
+    const narrated = new Set(); // foods whose dry moment has been narrated once
+    const wasteSeen = new Map(); // emptied arrivals each food has answered, as seen
+    const foodIds = new Set(foods.map((f) => f.id));
+    const run = startRun({
+      name: 'colony',
+      title: `colony: ${ants} ants`,
+      dir,
+      network: file,
+      inputs,
+      tally: path.join(dir, 'tally.jsonl'),
+      tallyEvery,
+      keep: false, // a big run's events are read again from the stream file, not held
+      env: { COLONY_DIR: dir },
+      ground,
+      walk: antIds,
+      onEvent: (ev) => {
+        events += 1;
+        if (ev.type === 'ground') {
+          groundWrites += 1;
+          groundState.set(ev.place, { v: ev.v, at: ev.t });
+          return;
+        }
+        if (ev.type === 'signal' && ev.from === 'clock') {
+          const sec = Math.floor(ev.t / 5000);
+          if (sec === lastShown) return;
+          lastShown = sec;
+          try {
+            const env = readEnv();
+            const now = ev.t;
+            const trails = foods
+              .map((f) => {
+                const g = groundState.get(f.id);
+                const aged = g ? g.v * Math.exp(-EVAPORATE * ((now - g.at) / 1000)) : 0;
+                return `${f.id} ${aged.toFixed(1).padStart(5)}`;
+              })
+              .join('  ');
+            const lefts = foods.map((f) => `${f.id} ${String(env.lefts?.[f.id] ?? '-')}`).join(' ');
+            say(`${String(sec * 5).padStart(3)} s  hunger ${env.hunger.toFixed(1).padStart(4)}  trails: ${trails}  stock: ${lefts}`);
+          } catch {
+            // the nest has not written yet
+          }
+          return;
+        }
+        // A food answering emptied: the first time, the patch went dry. Later
+        // ones are the wasted arrivals the final report counts from the log.
+        const d = ev.payload?.data;
+        if (ev.type === 'answer' && d?.emptied && foodIds.has(ev.from)) {
+          const n = (wasteSeen.get(ev.from) ?? 0) + 1;
+          wasteSeen.set(ev.from, n);
+          if (!narrated.has(ev.from)) {
+            narrated.add(ev.from);
+            say(`${ev.from} ran dry at ${Math.round(ev.t / 1000)} s: ${n} wasted trip${n === 1 ? '' : 's'} so far.`);
+          }
+        }
+      },
+    });
+    const { code } = await run.done;
+
+    const deliveries = fs.existsSync(path.join(dir, 'deliveries.jsonl'))
+      ? fs.readFileSync(path.join(dir, 'deliveries.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+      : [];
+    const t0 = run.started;
+    const windows = Math.ceil(seconds / 5);
+    say('');
+    say('Deliveries per 5 seconds, by food (the traffic moves when a trail runs dry or a better one appears):');
+    say(`  ${'s'.padStart(5)}  ${foods.map((f) => f.id.padStart(9)).join('')}  foragers`);
+    const table = [];
+    for (let w = 0; w < windows; w++) {
+      const inW = deliveries.filter((d) => Math.floor((d.t - t0) / 5000) === w);
+      const row = foods.map((f) => inW.filter((d) => d.food === f.id && !d.emptied).length);
+      table.push(row);
+      say(`  ${String(w * 5).padStart(5)}  ${row.map((n) => String(n).padStart(9)).join('')}  ${String(new Set(inW.map((d) => d.ant)).size).padStart(8)}`);
+    }
+    // Division of labour: the eager ants (low threshold) should do most trips.
+    const trips = Object.fromEntries(antIds.map((a) => [a, deliveries.filter((d) => d.ant === a).length]));
+    const theta = (i) => thetaOf(i, ants).toFixed(1);
+    const third = Math.max(1, Math.floor(ants / 3));
+    const eager = antIds.slice(0, third).reduce((s, a) => s + trips[a], 0) / third;
+    const reluctant = antIds.slice(-third).reduce((s, a) => s + trips[a], 0) / third;
+    say('');
+    say(`Trips per ant: the eagerest third (threshold ${theta(0)}-${theta(third - 1)}) averaged ${eager.toFixed(1)}, the most reluctant third (${theta(ants - third)}-${theta(ants - 1)}) ${reluctant.toFixed(1)}.`);
+    const last = table.slice(-2).reduce((acc, row) => acc.map((n, i) => n + row[i]), foods.map(() => 0));
+    const won = foods[last.indexOf(Math.max(...last))];
+    say(`At the end the colony was mostly on ${won.id} (${won.about}). Runs differ: a trail that takes hold early can keep the traffic even after a closer source appears, as real colonies do.`);
+    // The dry patches: an emptied arrival is a wasted trip. The log's first
+    // emptied line per food is when it went dry; every emptied arrival for it
+    // from that one on is its wasted-trip count.
+    const emptiedLines = deliveries.filter((d) => d.emptied);
+    const firstDry = {};
+    const wasted = Object.fromEntries(foods.map((f) => [f.id, 0]));
+    for (const d of emptiedLines) wasted[d.food] += 1;
+    for (const d of emptiedLines) if (firstDry[d.food] === undefined || d.t < firstDry[d.food]) firstDry[d.food] = d.t;
+    const dry = foods.filter((f) => firstDry[f.id] !== undefined);
+    say('');
+    say(dry.length ? 'Dry patches, each arrival that found nothing after the first one a wasted trip:' : 'No patch ran dry this take.');
+    for (const f of dry) say(`  ${f.id} went dry at ${Math.round((firstDry[f.id] - t0) / 1000)} s: ${wasted[f.id]} wasted trips since it did.`);
+    const dropsOut = drops.map((d) => ({ ...d, drawn: deliveries.filter((x) => x.food === d.id && !x.emptied).length }));
+    say('');
+    say(`The drop sites, drawn by seed ${seed}: ${dropsOut.map((d) => `${d.id} appearing at ${d.appear} s, ${d.drawn} deliver${d.drawn === 1 ? 'y' : 'ies'} drawn`).join('; ')}.`);
+    say(`${deliveries.filter((d) => !d.emptied).length} deliveries in all, ${emptiedLines.length} arrivals wasted on dry patches. Trace: ${run.files.trace}`);
+    say(`The nest laid the trail ${groundWrites} time${groundWrites === 1 ? '' : 's'} (the engine's ground).`);
+    // The settle beat: the last delivery home, and everything at rest.
+    const home = deliveries.filter((d) => !d.emptied);
+    const settled = home[home.length - 1];
+    say(settled
+      ? `the colony settled at ${Math.round((settled.t - t0) / 1000)} s on ${settled.food} - every delivery home, hunger at rest.`
+      : 'the colony never settled - no delivery came home.');
+
+    // The run for the 3D player, derived from the stream: runs/colony/colony.json.gz and player.html.
+    const args = flags.filter((f, i) => !/^--export/.test(f) && !/^--export/.test(flags[i - 1] ?? ''));
+    const title = `colony: ${ants} ants`;
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ ants, seconds, seed, tick: TICK_MS, title, args, foods: foods.map((f) => ({ id: f.id, stock: f.stock, appears: Math.round(f.appears * seconds * 1000), distance: f.distance, angle: f.angle })), evaporate: EVAPORATE }));
+    const colony = await colonyFromStream(dir);
+    writeColony(dir, colony);
+    fs.writeFileSync(path.join(dir, 'player.html'), inline(colony.run, title));
+    say(`${colony.run.trips.length} trips derived; the run drawn: ${path.join(dir, 'player.html')}`);
+    const exp = flags.includes('--export') ? exported(await exportRun(flag(flags, '--export'), x), say) : null;
+    return {
+      code,
+      deliveries,
+      table,
+      eager,
+      reluctant,
+      won: won.id,
+      events,
+      groundWrites,
+      empties: dry.map((f) => ({ food: f.id, at: Math.round((firstDry[f.id] - t0) / 1000) })),
+      wasted,
+      drops: dropsOut,
+      seed,
+      ants,
+      trips: colony.run.trips,
+      colony: colony.run,
+      export: exp,
+      calls: host.stats.calls,
+      files: { html: path.join(dir, 'player.html'), network: file },
+    };
+  } finally {
+    await host.close();
   }
-  // Division of labour: the eager ants (low threshold) should do most trips.
-  const trips = Object.fromEntries(antIds.map((a) => [a, deliveries.filter((d) => d.ant === a).length]));
-  const third = Math.max(1, Math.floor(ants / 3));
-  const eager = antIds.slice(0, third).reduce((s, a) => s + trips[a], 0) / third;
-  const reluctant = antIds.slice(-third).reduce((s, a) => s + trips[a], 0) / third;
-  say('');
-  say(`Trips per ant: the eagerest third (threshold ${theta(0)}-${theta(third - 1)}) averaged ${eager.toFixed(1)}, the most reluctant third (${theta(ants - third)}-${theta(ants - 1)}) ${reluctant.toFixed(1)}.`);
-  const last = table.slice(-2).reduce((acc, row) => acc.map((n, i) => n + row[i]), foods.map(() => 0));
-  const won = foods[last.indexOf(Math.max(...last))];
-  say(`At the end the colony was mostly on ${won.id} (${won.about}). Runs differ: a trail that takes hold early can keep the traffic even after a closer source appears, as real colonies do.`);
-  // The dry patches: an emptied arrival is a wasted trip. The log's first
-  // emptied line per food is when it went dry; every emptied arrival for it
-  // from that one on is its wasted-trip count.
-  const emptiedLines = deliveries.filter((d) => d.emptied);
-  const firstDry = {};
-  const wasted = Object.fromEntries(foods.map((f) => [f.id, 0]));
-  for (const d of emptiedLines) wasted[d.food] += 1;
-  for (const d of emptiedLines) if (firstDry[d.food] === undefined || d.t < firstDry[d.food]) firstDry[d.food] = d.t;
-  const dry = foods.filter((f) => firstDry[f.id] !== undefined);
-  say('');
-  say(dry.length
-    ? 'Dry patches, each arrival that found nothing after the first one a wasted trip:'
-    : 'No patch ran dry this take.');
-  for (const f of dry) say(`  ${f.id} went dry at ${Math.round((firstDry[f.id] - t0) / 1000)} s: ${wasted[f.id]} wasted trips since it did.`);
-  const dropsOut = drops.map((d) => ({ ...d, drawn: deliveries.filter((x) => x.food === d.id && !x.emptied).length }));
-  say('');
-  say(`The drop sites, drawn by seed ${seed}: ${dropsOut.map((d) => `${d.id} appearing at ${d.appear} s, ${d.drawn} deliver${d.drawn === 1 ? 'y' : 'ies'} drawn`).join('; ')}.`);
-  say(`${deliveries.filter((d) => !d.emptied).length} deliveries in all, ${emptiedLines.length} arrivals wasted on dry patches. Trace: ${run.files.trace}`);
-  say(`The nest laid the trail ${groundWrites} time${groundWrites === 1 ? '' : 's'} (the engine's ground).`);
-  // The settle beat: the last delivery home, and everything at rest.
-  const home = deliveries.filter((d) => !d.emptied);
-  const settled = home[home.length - 1];
-  say(settled
-    ? `the colony settled at ${Math.round((settled.t - t0) / 1000)} s on ${settled.food} - every delivery home, hunger at rest.`
-    : 'the colony never settled - no delivery came home.');
-  return {
-    code,
-    deliveries,
-    table,
-    eager,
-    reluctant,
-    won: won.id,
-    events: run.events.length,
-    groundWrites,
-    empties: dry.map((f) => ({ food: f.id, at: Math.round((firstDry[f.id] - t0) / 1000) })),
-    wasted,
-    drops: dropsOut,
-    seed,
-  };
 }
