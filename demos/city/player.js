@@ -691,7 +691,7 @@ function draw(dt) {
   list.sort((u, v) => v.p[2] - u.p[2]);
   shown = list;
   for (const { i, a, p } of list) drawAnt(a, p, i, i === run.pick);
-  for (const l of labels) drawLabel(...l);
+  if (q.get('labels') !== '0') for (const l of labels) drawLabel(...l);
   labels = [];
   void w;
 }
@@ -887,6 +887,38 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
+// ---- A still: ?still=<seconds> runs a fed colony that far, then draws one frame with no HUD -----------------------
+// For a poster or a social card: the frame is the run's own, nothing is staged but the visitor's food (a drop by the
+// hungriest city every 20 s, as the headless demo's --feed does). ?view=low|top|side picks the camera. When the frame is
+// drawn, <body data-still="ready">.
+const still = Math.max(0, Number(q.get('still')) || 0);
+function stillFrame(seconds) {
+  document.body.classList.add('still');
+  const col = run.col;
+  for (let t = 0; t <= seconds * 1000; t += 10000) {
+    if (t > 0 && t % 20000 === 10000) {
+      const hungry = col.world.cities.filter((c) => c.founded).sort((a, b) => col.nests[a.c].store - col.nests[b.c].store)[0];
+      const a = (t / 20000) * 2.1;
+      const d = col.drop(hungry.x + 700 * Math.cos(a), hungry.y + 700 * Math.sin(a), t, { stock: 50 });
+      if (d) run.page.inject(d);
+    }
+    step(Math.min(t + 10000, seconds * 1000));
+  }
+  setView(views[q.get('view')] ? q.get('view') : 'low');
+  if (q.has('yaw')) cam.yaw = Number(q.get('yaw'));
+  if (q.has('pitch')) cam.pitch = Number(q.get('pitch'));
+  // ?zoom=: nearer (<1) or further (>1) than the fit; ?pan=: ground units toward the camera, so the scene rises.
+  const f = fitTarget();
+  cam.hand = true;
+  cam.mid = [...f.mid];
+  cam.dist = f.dist * views[cam.view].k * (Number(q.get('zoom')) || 1);
+  const pan = Number(q.get('pan')) || 0;
+  cam.mid[0] += pan * Math.cos(cam.yaw);
+  cam.mid[1] += pan * Math.sin(cam.yaw);
+  for (let k = 0; k < 4; k++) draw(1);
+  document.body.dataset.still = 'ready';
+}
+
 // ---- Start: the engine downloads, the colony begins ----------------------------------------------------------------
 
 if (embed) document.body.classList.add('embed');
@@ -902,6 +934,7 @@ loadEngine((got, total) => (pane.textContent = total ? `Loading the engine\u2026
     await loadArt();
     await start();
     pane.hidden = true;
+    if (still) return stillFrame(still);
     // a page that holds this one is told it is ready, and says again whether it is on the screen
     if (window.parent !== window) window.parent.postMessage({ type: 'ready' }, '*');
     requestAnimationFrame(loop);
