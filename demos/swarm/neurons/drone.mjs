@@ -110,11 +110,26 @@ export function step(i, view, pos, tgt, me, from) {
   return { i, t: view.t, shape: view.shape, x: x + v[0] * dt, y: y + v[1] * dt, z: nz, yaw: me.yaw, pitch, roll };
 }
 
-/** The radio: one server for every drone. Resolves to { port, close, stats }. */
-export function startHost() {
-  // Every drone is sent the same view on a tick; decode it once per tick.
+/**
+ * What answers a drone's (or the camera's) view: `answer(who, view)` is a
+ * drone's number or 'camera', and keeps what each one remembers of itself.
+ * Every drone is sent the same view on a tick; it is decoded once per tick.
+ * The radio below and the shared serve program (drone-serve.mjs) both use it,
+ * so a drone flies the same either way.
+ */
+export function stepper() {
   let cached = { t: -1 };
   const memory = new Map();
+  return (who, view) => {
+    if (cached.t !== view.t) cached = { t: view.t, pos: decode(view.pos), tgt: decode(view.tgt), from: view.from ? decode(view.from) : null };
+    const me = memory.get(who) ?? memory.set(who, {}).get(who);
+    return who === 'camera' ? cameraStep(view, cached.pos, me) : step(who, view, cached.pos, cached.tgt, me, cached.from);
+  };
+}
+
+/** The radio: one server for every drone. Resolves to { port, close, stats }. */
+export function startHost() {
+  const answer = stepper();
   const stats = { calls: 0, connections: 0 };
   const server = http.createServer((req, res) => {
     const m = /^\/(?:d\/(\d+)|(camera))$/.exec(req.url ?? '');
@@ -127,10 +142,7 @@ export function startHost() {
     req.on('end', () => {
       stats.calls += 1;
       const view = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      if (cached.t !== view.t) cached = { t: view.t, pos: decode(view.pos), tgt: decode(view.tgt), from: view.from ? decode(view.from) : null };
-      const who = m[2] ? 'camera' : Number(m[1]);
-      const me = memory.get(who) ?? memory.set(who, {}).get(who);
-      const out = JSON.stringify(who === 'camera' ? cameraStep(view, cached.pos, me) : step(who, view, cached.pos, cached.tgt, me, cached.from));
+      const out = JSON.stringify(answer(m[2] ? 'camera' : Number(m[1]), view));
       res.writeHead(200, { 'content-type': 'application/json', 'content-length': Buffer.byteLength(out) }).end(out);
     });
   });

@@ -150,6 +150,72 @@ test('swarm: drones fly a program of 3D formations, settle, keep clear, turn to 
   assert.ok(html.includes('const RUN=') && html.includes('function turn('), 'the player holds the frames and the viewer');
 });
 
+test('swarm --drones-as serve: the drones are one counted entry of a shared serve file, and the placement covers every drone once', async () => {
+  const { network, placement } = await import('../demos/swarm/demo.mjs');
+  const { ensureEngine, runDir } = await import('../lib/engine.mjs');
+  const { spawnSync } = await import('node:child_process');
+  const dir = runDir('swarm-shape');
+  const { file } = network({ drones: 40, port: 1, frames: path.join(dir, 'frames.jsonl'), tick: 200, as: 'serve', dir });
+  const d = file.neurons.find((n) => n.id === 'd');
+  assert.equal(d.count, 40);
+  assert.equal(d.http, undefined);
+  assert.ok(d.neuron.endsWith('drone.neuron.json') && !path.isAbsolute(d.neuron), `the file is named relative to the network file: ${d.neuron}`);
+  assert.deepEqual(file.links.filter((l) => l.group).map((l) => `${l.from}>${l.to}`), ['world>d', 'd>world']);
+  const net = path.join(dir, 'swarm.network.json');
+  fs.writeFileSync(net, JSON.stringify(file));
+  const out = spawnSync(ensureEngine(), ['check', net], { encoding: 'utf8' });
+  assert.match(out.stdout + out.stderr, /0 errors/, out.stdout + out.stderr);
+  // 4 peers hold 10 drones each; 3 hold 13, 13, 14; each drone is on exactly one.
+  assert.deepEqual(placement(40, 4), { 'd-0..d-9': 'p0', 'd-10..d-19': 'p1', 'd-20..d-29': 'p2', 'd-30..d-39': 'p3' });
+  assert.deepEqual(placement(3, 3), { 'd-0': 'p0', 'd-1': 'p1', 'd-2': 'p2' });
+  // http drones are URLs, not something a peer can hold; and a peer needs a drone.
+  await assert.rejects(run('swarm', { flags: ['--drones', '10', '--peers', '2'] }), /--peers needs --drones-as serve/);
+  await assert.rejects(run('swarm', { flags: ['--drones', '1', '--drones-as', 'serve', '--peers', '2'] }), /more than the 1 drones/);
+  await assert.rejects(run('swarm', { flags: ['--drones-as', 'tcp'] }), /http or serve/);
+});
+
+const flown = (r) => r.frames.map((f) => f.pos);
+
+test('swarm --drones-as serve: each drone ends where the http drone does, in one shared process', async () => {
+  const flags = ['--drones', '20', '--program', 'sphere:8,text=HI:8'];
+  const http = await run('swarm', { flags });
+  const serve = await run('swarm', { flags: [...flags, '--drones-as', 'serve'] });
+  assert.equal(serve.code, 0);
+  assert.equal(serve.failures, 0, `failed calls: ${JSON.stringify(serve.failed)}`);
+  assert.equal(serve.lostReports, 0);
+  assert.equal(serve.connections, 1, 'only the camera is on the radio');
+  assert.equal(serve.calls, 20 * serve.ticks, 'one call a drone a tick');
+  assert.deepEqual(flown(serve), flown(http), 'every drone, every tick, the same place and attitude');
+  assert.equal(serve.rows.at(-1).endSettled >= 0.9, true);
+});
+
+test('swarm --peers 2: the drones on two loopback peers all report, equal the local run, and no peer is left running', async () => {
+  const flags = ['--drones', '20', '--program', 'sphere:8,text=HI:8', '--drones-as', 'serve'];
+  const local = await run('swarm', { flags });
+  const r = await run('swarm', { flags: [...flags, '--peers', '2'] });
+  assert.equal(r.code, 0);
+  assert.equal(r.failures, 0, `failed calls: ${JSON.stringify(r.failed)}`);
+  assert.equal(r.lostReports, 0);
+  assert.ok(r.meanReported > 0.99, `reports per tick: ${r.meanReported}`);
+  assert.equal(r.calls, 20 * r.ticks);
+  assert.deepEqual(flown(r), flown(local));
+  assert.equal(r.workers.length, 2);
+  const placed = JSON.parse(fs.readFileSync(path.join(path.dirname(r.files.network), 'peers.json'), 'utf8')).placement;
+  assert.deepEqual(placed, { 'd-0..d-9': 'p0', 'd-10..d-19': 'p1' });
+  await new Promise((ok) => setTimeout(ok, 500));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.deepEqual(r.workers.filter((w) => alive(w.pid)), [], 'the peers are stopped');
+  const { spawnSync } = await import('node:child_process');
+  assert.equal(spawnSync('pgrep', ['-f', 'drone-serve.mjs']).status, 1, 'no shared drone program is left running');
+});
+
 test('swarm --direct: formations picked during a live run are planned from where the drones are, mid-flight too', async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   let url;

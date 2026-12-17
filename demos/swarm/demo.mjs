@@ -4,6 +4,9 @@
 //   npm run demo swarm -- --drones 1000                   a thousand (engine at or after decision 0030)
 //   npm run demo swarm -- --program sphere,helix,text=HELLO:20,land
 //   npm run demo swarm -- --program my-show.json          formations of your own (below)
+//   npm run demo swarm -- --drones 1000 --drones-as serve   the drones as one shared serve program (agent-neuron
+//                                                         v0.15, SPEC 2.10), not http
+//   npm run demo swarm -- --drones 1000 --drones-as serve --peers 4   and placed on 4 loopback peers
 //   npm run demo swarm -- --live                          watch it as it flies (prints the address)
 //   npm run demo swarm -- --direct                        direct it: pick each formation on the page,
 //                                                         flown from wherever the drones are
@@ -55,6 +58,7 @@
 // call, and 200 drones (1000 calls a second) ran the machine out of local
 // ports. With 0030 step 1 (connections kept) 1000 drones at 5 ticks a second
 // report every tick, the clock at 1.00x, on about 150 connections.
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -62,6 +66,8 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
+import { ensureEngine } from '../../lib/engine.mjs';
+import { startPeer, writePeers } from '../../lib/peers.mjs';
 import { exportRun, refreshExport } from './export.mjs';
 import { startHost } from './neurons/drone.mjs';
 import { planShow } from './plan.mjs';
@@ -72,8 +78,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
-  about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
-  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--export-refresh <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
+  about: 'Drones as http neurons or one shared serve program (on this machine or spread over peers), a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
+  variants: ['--drones <n>', '--drones-as <http|serve>', '--peers <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--export-refresh <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
 };
 
 export const DEFAULT_PROGRAM = 'wall,sphere,helix,text,chevron,wave,land';
@@ -144,14 +150,19 @@ export function program(spec, n, s) {
   return list;
 }
 
-/** The network file: control, world, and n drones on the radio host. */
-export function network({ drones, port, frames, tick }) {
+/**
+ * The network file: control, world, and n drones, as `http` neurons on the
+ * radio host (`as` 'http', the default) or as one shared `serve` program
+ * (`as` 'serve': drone.neuron.json, SPEC 2.10; its path is made relative to
+ * `dir`, the folder the network file is written to).
+ */
+export function network({ drones, port, frames, tick, as = 'http', dir = '.' }) {
   // The drones' neuron ids, as the engine names the copies of `d`.
   const ids = Array.from({ length: drones }, (_, i) => `d-${i}`);
   return {
     ids,
     file: {
-      version: '0.14',
+      version: as === 'serve' ? '0.15' : '0.14',
       name: 'swarm',
       description: `${drones} drones flying a program of formations. The world keeps where every drone is; each drone decides its own move.`,
       neurons: [
@@ -174,15 +185,17 @@ export function network({ drones, port, frames, tick }) {
           timeout: 5000,
           maxHops: 4,
         },
-        {
-          id: 'd',
-          description: 'A drone: flies its planned line to its slot and turns to its heading, keeps clear of drones nearer than 2 m, and reports where it got to and how it is turned.',
-          // n drones, d-0 ... d-<n-1>; {i} is each one's number.
-          count: drones,
-          http: `http://127.0.0.1:${port}/d/{i}`,
-          timeout: 5000,
-          maxHops: 4,
-        },
+        // n drones, d-0 ... d-<n-1>; {i} is each one's number.
+        as === 'serve'
+          ? { id: 'd', neuron: path.relative(dir, path.join(HERE, 'neurons', 'drone.neuron.json')), count: drones, maxHops: 4 }
+          : {
+              id: 'd',
+              description: 'A drone: flies its planned line to its slot and turns to its heading, keeps clear of drones nearer than 2 m, and reports where it got to and how it is turned.',
+              count: drones,
+              http: `http://127.0.0.1:${port}/d/{i}`,
+              timeout: 5000,
+              maxHops: 4,
+            },
       ],
       links: [
         { from: 'control', to: 'world' },
@@ -241,6 +254,17 @@ export function summarize(frames, show, { drones, tick }, dropped = 0) {
     lostReports: Math.max(0, want - got),
     pace: late,
   };
+}
+
+/** The ranges of drones a peer each holds, as placement keys: `d-0..d-249`, or `d-7` for one. */
+export function placement(drones, peers) {
+  const out = {};
+  for (let k = 0; k < peers; k++) {
+    const a = Math.floor((k * drones) / peers);
+    const b = Math.floor(((k + 1) * drones) / peers) - 1;
+    out[a === b ? `d-${a}` : `d-${a}..d-${b}`] = `p${k}`;
+  }
+  return out;
 }
 
 /** What the viewer keeps of a frame line. */
@@ -410,7 +434,7 @@ export const vizHint = (drones) => ({ hub: 'world', key: 'shape', keys: [...MENU
  * it is picked. The world plans it from where the drones are then. The run
  * ends from the page, on Ctrl-C, or after `--minutes`.
  */
-async function directed(o, { dir, frames, netFile, say }) {
+async function directed(o, { dir, frames, netFile, peers, say }) {
   const show = []; // [{name, at}] as picked; seconds filled in at the end
   let ended = false;
   let run;
@@ -438,7 +462,7 @@ async function directed(o, { dir, frames, netFile, say }) {
     return { formation: label };
   };
   const live = await startLive({ frames, drones: o.drones, tick: o.tick, expected: null, title: `swarm: ${o.drones} drones (directed)`, direct: { menu: MENU, formation, end } });
-  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, tail: false, swarm: vizHint(o.drones), view: live.url });
+  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, tail: false, swarm: vizHint(o.drones), view: live.url, peers });
   run.send({ source: 'control', payload: { start: SHAPES.pad(o.drones, o.spacing) } });
   let t = 0;
   clock = setInterval(() => run.send({ source: 'control', payload: { t: ++t, dt: o.tick / 1000 } }), o.tick);
@@ -479,14 +503,47 @@ export async function main({ say = console.log, flags = [] } = {}) {
     direct: flags.includes('--direct'),
     minutes: Number(flag(flags, 'minutes', 15)),
     tallyEvery: Number(flag(flags, 'tally-every', 1000)),
+    as: flag(flags, 'drones-as', 'http'),
+    peers: Number(flag(flags, 'peers', 0)),
   };
+  if (!['http', 'serve'].includes(o.as)) throw new Error(`--drones-as is http or serve, not '${o.as}'`);
+  if (!Number.isInteger(o.peers) || o.peers < 0) throw new Error('--peers is a whole number of peers (0: none)');
+  if (o.peers && o.as !== 'serve') throw new Error('--peers needs --drones-as serve: an http drone is a URL, not something an engine can place on a peer');
+  if (o.peers > o.drones) throw new Error(`--peers ${o.peers} is more than the ${o.drones} drones`);
   const dir = runDir('swarm');
   const frames = path.join(dir, 'frames.jsonl');
   const host = await startHost();
+  // The peers: engine workers on loopback that the run places the drones on.
+  // They are children of this process, in groups of their own, so they are
+  // stopped here on every way out (the end, a failure, Ctrl-C).
+  const workers = [];
+  const stopWorkers = () => workers.forEach((w) => w.kill());
+  const onSignal = (sig) => () => {
+    stopWorkers();
+    process.exit(sig === 'SIGINT' ? 130 : 143);
+  };
+  const [onInt, onTerm] = [onSignal('SIGINT'), onSignal('SIGTERM')];
+  process.on('SIGINT', onInt);
+  process.on('SIGTERM', onTerm);
+  process.on('exit', stopWorkers);
   try {
-    const { file } = network({ drones: o.drones, port: host.port, frames, tick: o.tick });
+    const { file } = network({ drones: o.drones, port: host.port, frames, tick: o.tick, as: o.as, dir });
     const netFile = path.join(dir, 'swarm.network.json');
     fs.writeFileSync(netFile, JSON.stringify(file, null, 2));
+    let peersFile;
+    if (o.peers) {
+      const token = randomBytes(16).toString('hex');
+      const engine = ensureEngine();
+      // A placed neuron's working directory crosses as the way from the network file's folder, followed from the peer's
+      // own: so a peer starts in the run's folder, beside the network file (decision 0013).
+      for (let k = 0; k < o.peers; k++) workers.push(await startPeer({ engine, name: `p${k}`, cwd: dir, args: ['--serve'], token, log: path.join(dir, `peer-p${k}.log`) }));
+      peersFile = writePeers(path.join(dir, 'peers.json'), {
+        self: 'swarm',
+        peers: workers.map((w) => ({ name: w.name, address: `127.0.0.1:${w.port}`, token })),
+        placement: placement(o.drones, o.peers),
+      });
+      say(`swarm: the drones on ${o.peers} peers (${workers.map((w) => `${w.name} :${w.port}`).join(', ')})`);
+    }
     let run;
     let live = null;
     let show;
@@ -494,7 +551,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
     if (o.direct) {
       // Directed: a live run (the engine reads inputs as they come), the
       // clock's ticks sent from here, and a formation each time you pick one.
-      ({ run, live, show } = await directed(o, { dir, frames, netFile, say }));
+      ({ run, live, show } = await directed(o, { dir, frames, netFile, peers: peersFile, say }));
     } else {
       show = program(o.program, o.drones, o.spacing);
       const inFile = path.join(dir, 'inputs.jsonl');
@@ -505,10 +562,11 @@ export async function main({ say = console.log, flags = [] } = {}) {
         ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
         : null;
       if (live) say(`watch it live: ${live.url}`);
-      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, inputs: inFile, tail: false, swarm: vizHint(o.drones), ...(live && { view: live.url }) });
+      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, inputs: inFile, tail: false, swarm: vizHint(o.drones), peers: peersFile, ...(live && { view: live.url }) });
     }
     const { code } = await run.done;
     live?.end();
+    if (!fs.existsSync(frames)) throw new Error(`the engine ended (${code}) before the world wrote a frame: ${fs.readFileSync(run.files.stderr, 'utf8').trim().split('\n').slice(0, 3).join(' | ')}`);
     const seconds = (Date.now() - started) / 1000;
     const fr = fs
       .readFileSync(frames, 'utf8')
@@ -521,9 +579,12 @@ export async function main({ say = console.log, flags = [] } = {}) {
     const failed = {};
     let dropped = 0;
     let worldCalls = 0; // the world's quiet answers: one a tick, gathered, not one a drone
+    let droneCalls = 0; // the drones' answers, whatever kind they are
     for await (const l of readline.createInterface({ input: fs.createReadStream(run.files.stream) })) {
       if (l.startsWith('{"type":"quiet"') && l.includes('"from":"world"')) {
         worldCalls += 1;
+      } else if (l.startsWith('{"type":"answer"') && l.includes('"from":"d-')) {
+        droneCalls += 1;
       } else if (l.includes('"error"')) {
         const e = JSON.parse(l);
         if (e.type === 'error') failed[e.code] = (failed[e.code] ?? 0) + 1;
@@ -547,11 +608,17 @@ export async function main({ say = console.log, flags = [] } = {}) {
       );
     say('');
     say(`ticks ${s.ticks}; drone reports on time ${(s.meanReported * 100).toFixed(1)}% on average, ${Math.round(s.worstReported * 100)}% at worst, ${(s.lateReports * 100).toFixed(1)}% a tick or more late, ${s.lostReports} lost; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
-    say(`${host.stats.calls} drone calls on ${host.stats.connections} connections in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
+    const calls = o.as === 'http' ? host.stats.calls : droneCalls; // an http drone's call is the radio's to count; a served one is seen in the stream
+    const streamBytes = fs.statSync(run.files.stream).size;
+    say(`${calls} drone calls${o.as === 'http' ? ` on ${host.stats.connections} connections` : ` to ${o.peers ? `${o.peers} peers` : 'one shared serve process'}`} in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
     say('(90% in: seconds until nine drones in ten were within 1 m of their slot; <1 m: frames with two drones nearer than 1 m)');
     const exp = flags.includes('--export') ? exported(await exportRun(flag(flags, 'export'), x), say) : null;
-    return { code, export: exp, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, worldCalls, ...s, frames: fr, files: { html, frames, network: netFile } };
+    return { code, export: exp, seconds, options: o, calls, connections: host.stats.connections, streamBytes, workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, port: w.port })), failed, failures, worldCalls, ...s, frames: fr, files: { html, frames, network: netFile } };
   } finally {
+    process.off('SIGINT', onInt);
+    process.off('SIGTERM', onTerm);
+    stopWorkers();
+    await Promise.all(workers.map((w) => w.done));
     await host.close();
   }
 }
