@@ -263,7 +263,8 @@ test('facts: deliveries, wasted trips, when a food ran dry and was found, drops,
   const dir = path.join(RUNS, 'colony-export', 'test-tally');
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, 'tally.jsonl');
-  fs.writeFileSync(file, [{ t: 1000, every: 1000, neuron: 'a', copies: 4, ended: 40, ms: { least: 1, median: 8, most: 30 } }, { t: 2000, every: 1000, neuron: 'a', ended: 20, ms: { least: 1, median: 10, most: 90 } }, { t: 1000, every: 1000, neuron: 'berries', ended: 1, ms: { least: 800, median: 800, most: 800 } }].map((l) => JSON.stringify(l)).join('\n'));
+  // As the engine writes it: tally lines, and (v0.17.0) an idle line whenever every trace has finished, first too.
+  fs.writeFileSync(file, [{ type: 'idle', t: 0 }, { type: 'tally', t: 1000, every: 1000, neuron: 'a', copies: 4, ended: 40, ms: { least: 1, median: 8, most: 30 } }, { type: 'tally', t: 2000, every: 1000, neuron: 'a', ended: 20, ms: { least: 1, median: 10, most: 90 } }, { type: 'idle', t: 2400 }, { type: 'tally', t: 1000, every: 1000, neuron: 'berries', ended: 1, ms: { least: 800, median: 800, most: 800 } }].map((l) => JSON.stringify(l)).join('\n'));
   try {
     const t = tallyFacts(file);
     assert.deepEqual([t.ant_calls_per_s, t.ant_call_ms.median, t.ant_call_ms.max], [30, 8, 90]);
