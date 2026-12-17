@@ -8,7 +8,9 @@ import vm from 'node:vm';
 import zlib from 'node:zlib';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { framesFile, slimEvent, slimFrame } from '../demos/swarm/export.mjs';
+import { RUNS } from '../lib/engine.mjs';
+import { vizHint } from '../demos/swarm/demo.mjs';
+import { framesFile, refreshExport, slimEvent, slimFrame } from '../demos/swarm/export.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const player = vm.createContext({ Response, Blob, DecompressionStream, atob, URLSearchParams, Int16Array, Uint8Array });
@@ -118,6 +120,90 @@ test('export of a real run: the files, within a small budget, the network the en
     assert.ok(ev.some((e) => e.payload?.data?.shape === 'sphere'));
     const shell = fs.readFileSync(path.join(dir, 'player.html'), 'utf8');
     assert.ok(shell.includes('<script src="viewer.js">') && !shell.includes('const RUN='));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('chase camera: behind and above the drone along its heading, looking ahead of it; bigger drones from further off', () => {
+  const near = player.swarmChase([10, 20, 30], 0, 1);
+  assert.deepEqual([...near.eye], [3, 20, 32.5]);
+  assert.deepEqual([...near.look], [17, 20, 30]);
+  const north = player.swarmChase([10, 20, 30], Math.PI / 2, 1); // heading +y: the eye is at -y
+  assert.ok(Math.abs(north.eye[0] - 10) < 1e-9 && Math.abs(north.eye[1] - 13) < 1e-9);
+  assert.ok(Math.hypot(...player.swarmChase([0, 0, 0], 0, 6).eye) > Math.hypot(...near.eye.map((c, i) => c - [10, 20, 30][i])));
+});
+
+test('chase camera: the heading eases the short way round, never past the target, and holds when time stops', () => {
+  assert.equal(player.swarmEase(1, 2, 0), 1);
+  assert.ok(Math.abs(player.swarmEase(0, 1, 0.1) - 0.4) < 1e-12);
+  assert.equal(player.swarmEase(0, 1, 10), 1);
+  // 3.0 to -3.0 rad: 0.28 rad the short way, through pi, not 6 back through zero
+  assert.ok(player.swarmEase(3.0, -3.0, 0.1) > 3.0);
+});
+
+test('follow: {type: "follow", id} from the parent picks that drone and chases it, null goes back to the camera before; others are ignored', () => {
+  const noop = () => {};
+  const els = {};
+  const el = (id) =>
+    (els[id] ??= { id, style: {}, dataset: {}, textContent: '', value: '', classList: { toggle: noop, add: noop }, setAttribute: noop, getAttribute: noop, appendChild: noop, replaceChildren: noop, getContext: () => new Proxy({}, { get: () => () => ({ addColorStop: noop }) }), getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }), setPointerCapture: noop, children: [] });
+  const sent = [];
+  const parent = { postMessage: (m) => sent.push(m) };
+  const listeners = {};
+  const raf = [];
+  const win = {
+    parent,
+    document: { getElementById: el, createElement: (t) => el(`new-${t}`), body: el('body') },
+    location: { search: '', hash: '' },
+    performance: { now: () => 0 },
+    devicePixelRatio: 1,
+    console,
+    requestAnimationFrame: (f) => raf.push(f),
+    addEventListener: (t, f) => (listeners[t] = f),
+  };
+  win.window = win;
+  const ctx = vm.createContext({ ...win, atob, URLSearchParams, Int16Array, Uint8Array, Math, Number, Infinity, Array, String, RUN: { n: 2, tick: 200, frames: [0, 1, 2].map((k) => frameLine(k + 1, [10 * k, 0, 100, 0, 0, 0, 20, 0, 100, 0, 0, 0], { cam: { eye: [0, -30, 10], look: [10, 0, 10], fov: 50 } })) } });
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'demos/swarm/viewer.js'), 'utf8'), ctx);
+  const send = (data, source = parent) => listeners.message({ source, data });
+  const frame = () => raf.shift()(100);
+  const body = els.body;
+  frame();
+  send({ type: 'follow', id: 'd-1' });
+  frame();
+  assert.equal(body.dataset.picked, 'd-1');
+  assert.match(els.chase.textContent, /d-1/);
+  assert.deepEqual(sent, [], 'the parent made the pick: it is not told it back');
+  send({ type: 'follow', id: null });
+  frame();
+  assert.equal(els.chase.textContent, '');
+  assert.equal(body.dataset.picked, 'd-1', 'ending the follow leaves the pick');
+  send({ type: 'follow', id: 'd-0' }, {});
+  send({ type: 'follow', id: 'd-99' });
+  frame();
+  assert.equal(els.chase.textContent, '', 'not from the parent, or not a drone: ignored');
+  assert.equal(body.dataset.picked, 'd-1');
+  send({ type: 'follow', id: 'd-0' });
+  send({ type: 'neuron-select', id: null });
+  frame();
+  assert.equal(els.chase.textContent, '', 'clearing the pick ends the chase');
+});
+
+test('viz hint: says viz should follow an agent and call it a drone; export-refresh rewrites the hint, player and viewer and keeps the rest', () => {
+  assert.equal(vizHint(100).follow, 'agent');
+  assert.equal(vizHint(100).noun, 'drone');
+  const dir = path.join(RUNS, 'swarm-export', 'test-refresh');
+  fs.rmSync(dir, { recursive: true, force: true });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'hint.json'), JSON.stringify({ hub: 'world', sample: 26, title: 'swarm: 1233 drones', program: 'wall', args: ['--drones', '1233'] }));
+  fs.writeFileSync(path.join(dir, 'frames.json.gz'), 'kept');
+  try {
+    refreshExport('test-refresh');
+    const hint = JSON.parse(fs.readFileSync(path.join(dir, 'hint.json'), 'utf8'));
+    assert.deepEqual([hint.sample, hint.follow, hint.noun, hint.title, hint.program], [26, 'agent', 'drone', 'swarm: 1233 drones', 'wall']);
+    assert.equal(fs.readFileSync(path.join(dir, 'frames.json.gz'), 'utf8'), 'kept');
+    assert.match(fs.readFileSync(path.join(dir, 'player.html'), 'utf8'), /id="follow"/);
+    assert.equal(fs.readFileSync(path.join(dir, 'viewer.js'), 'utf8'), fs.readFileSync(path.join(ROOT, 'demos/swarm/viewer.js'), 'utf8'));
+    assert.throws(() => refreshExport('no-such-export'), /no export/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
