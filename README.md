@@ -179,7 +179,7 @@ drawn larger; tap picks an ant within 28 px of the finger.
 `runs/colony-export/<name>/`: `player.html` + `viewer.js`, `colony.json.gz`, `network.json` (as the engine's
 `describe_network` gives it over MCP, each ant copy named, with `copyOf`), `events.jsonl.gz` (the stream
 slimmed to what a trace event needs: all non-ant traffic, the ground's writes, and one ant in `--export-sample` k,
-default the viz hint's), `tally.jsonl.gz` (the engine's tally of the run, agent-neuron v0.15.0 or later;
+default the viz hint's; an ant's answer and its forwarded signal say `food` = the food the trip actually went to, read from the signal whose `cause` is the answer's id, since the engine's draw decides that and the ant only names the food it meant; `meant` keeps the one it named when it differs; an answer the draw sent nowhere stays as the ant said it), `tally.jsonl.gz` (the engine's tally of the run, agent-neuron v0.15.0 or later;
 `--tally-every <ms>`, default 1000), `hint.json` (`vizHint`, title, args, ants) and `facts.json` (ants, duration,
 deliveries, trips, wasted trips, when berries ran dry, when the honeydew was found, drops found, and from the
 tally the ant calls a second and their median and max ms, a tick or a drum reaching an ant to its answer).

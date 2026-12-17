@@ -205,14 +205,14 @@ function colonyAnt(ix, run, i, t) {
 
 /**
  * The chase camera at ground level behind an ant (x, y its place, `yaw` its heading, eased by the
- * caller; `len` its drawn length): the eye 6 lengths behind it and a little above the ground,
- * looking a little ahead of it.
+ * caller; `len` its drawn length): the eye 12 lengths behind it and 6 above the ground, looking down
+ * the path at a point 5 lengths ahead of it, so the ant sits low and in the middle with its way ahead in view.
  */
 function colonyChase([x, y], yaw, len = 30) {
-  const back = 6 * len;
+  const back = 12 * len;
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
-  return { eye: [x - c * back, y - s * back, 1.7 * len], look: [x + c * 3 * len, y + s * 3 * len, 0.3 * len], fov: 65 };
+  return { eye: [x - c * back, y - s * back, 6 * len], look: [x + c * 5 * len, y + s * 5 * len, 0], fov: 60 };
 }
 
 /** An angle eased toward `to` by the short way round: the share `dt * rate` of the gap (at most all of it). */
@@ -250,17 +250,37 @@ function colonyPlayer(RUN) {
   const indexOf = (id) => (typeof id === 'string' && /^a-\d+$/.test(id) && Number(id.slice(2)) < n ? Number(id.slice(2)) : -1);
 
   // The camera: an orbit about `mid` on the ground.
-  const mid = [nest.x * 0.5, nest.y * 0.5, 0];
-  // The distance that fits the ground in a 50 degree view; a tall frame (a phone) is further, the ground being wider than it is deep.
+  let mid = [nest.x * 0.5, nest.y * 0.5, 0];
+  // What a frame must show: the nest and every food, drop sites too, at their spots. In a tall frame (a phone) the
+  // camera is steeper, turned so the content's long way runs up the screen, and as near as shows all of it.
+  const spots = [[nest.x, nest.y], ...RUN.foods.map((f) => [f.x, f.y])];
+  const centre = [spots.reduce((u, p) => u + p[0], 0) / spots.length, spots.reduce((u, p) => u + p[1], 0) / spots.length];
+  const axis = (() => {
+    let sxx = 0;
+    let syy = 0;
+    let sxy = 0;
+    for (const p of spots) {
+      sxx += (p[0] - centre[0]) ** 2;
+      syy += (p[1] - centre[1]) ** 2;
+      sxy += (p[0] - centre[0]) * (p[1] - centre[1]);
+    }
+    return 0.5 * Math.atan2(2 * sxy, sxx - syy) + Math.PI; // the eye on the far side: the long way runs up the screen
+  })();
+  const tall = () => H > W * 1.05;
+  // The distance that fits the ground in a 50 degree view (a wide frame).
   const fitDist = () => R * 1.55 * Math.max(1, Math.min(1.9, (H / Math.max(1, W)) * 0.95));
-  const cam = { yaw: -1.95, pitch: 0.7, dist: R * 1.55, spin: false, chase: false, chaseYaw: 0, hand: false, k: 1 }; // k: the view's share of the fitting distance; hand: the camera was moved by hand, so a resize leaves it
+  const cam = { yaw: -1.95, pitch: 0.7, dist: R * 1.55, spin: false, chase: false, chaseYaw: 0, hand: false, k: 1, view: 'low' }; // k: the view's share of the fitting distance; hand: the camera was moved by hand, so a resize leaves it
   let before = null; // the camera a chase left
   const views = {
-    low: () => Object.assign(cam, { yaw: -1.95, pitch: 0.7, dist: fitDist(), spin: false, hand: false, k: 1 }),
-    side: () => Object.assign(cam, { yaw: -Math.PI / 2, pitch: 0.2, dist: fitDist() * 0.8, spin: false, hand: false, k: 0.8 }),
-    top: () => Object.assign(cam, { yaw: -Math.PI / 2, pitch: 1.5, dist: fitDist() * 0.95, spin: false, hand: false, k: 0.95 }),
-    orbit: () => Object.assign(cam, { pitch: 0.7, dist: fitDist(), spin: true, hand: false, k: 1 }),
+    low: () => place('low', tall() ? axis : -1.95, tall() ? 1.0 : 0.7, 1, false),
+    side: () => place('side', tall() ? axis : -Math.PI / 2, tall() ? 0.4 : 0.2, tall() ? 1 : 0.8, false),
+    top: () => place('top', tall() ? axis : -Math.PI / 2, 1.5, tall() ? 1 : 0.95, false),
+    orbit: () => place('orbit', cam.yaw, tall() ? 1.0 : 0.7, 1, true),
   };
+  function place(view, yaw, pitch, k, spin) {
+    Object.assign(cam, { view, yaw, pitch, k, spin, hand: false });
+    refit();
+  }
 
   let W = 0;
   let H = 0;
@@ -280,6 +300,10 @@ function colonyPlayer(RUN) {
       const cp = Math.cos(cam.pitch);
       eye = [mid[0] + cam.dist * cp * Math.cos(cam.yaw), mid[1] + cam.dist * cp * Math.sin(cam.yaw), mid[2] + cam.dist * Math.sin(cam.pitch)];
     }
+    aim(look, fov);
+  }
+  /** Point the camera at `look` from `eye`: its basis and its focal length. */
+  function aim(look, fov) {
     const f = [look[0] - eye[0], look[1] - eye[1], look[2] - eye[2]];
     const fl = Math.hypot(...f);
     const fw = f.map((c) => c / fl);
@@ -289,6 +313,32 @@ function colonyPlayer(RUN) {
     const u = [r[1] * fw[2] - r[2] * fw[1], r[2] * fw[0] - r[0] * fw[2], r[0] * fw[1] - r[1] * fw[0]];
     basis = { fw, r, u };
     focal = H / (2 * Math.tan((fov * Math.PI) / 360));
+  }
+  /** The nearest distance, in a tall frame, from which every spot (and room for its label) is on the screen. */
+  function fitSpots() {
+    const cp = Math.cos(cam.pitch);
+    for (let d = 400; d < R * 12; d *= 1.03) {
+      eye = [centre[0] + d * cp * Math.cos(cam.yaw), centre[1] + d * cp * Math.sin(cam.yaw), d * Math.sin(cam.pitch)];
+      aim([centre[0], centre[1], 0], 50);
+      const ok = spots.every(([x, y]) => {
+        const p = project(x, y, 0);
+        const q = project(x, y, 120);
+        return p && q && p[0] > 0.06 * W && p[0] < 0.94 * W && q[1] > 0.12 * H && p[1] < 0.8 * H;
+      });
+      if (ok) return d;
+    }
+    return R * 6;
+  }
+  /** Place the camera for the frame's shape: a tall one as near as shows the whole map. */
+  function refit() {
+    if (!W || !H) return;
+    if (tall()) {
+      mid = [centre[0], centre[1], 0];
+      cam.dist = fitSpots() * cam.k;
+    } else {
+      mid = [nest.x * 0.5, nest.y * 0.5, 0];
+      cam.dist = fitDist() * cam.k;
+    }
   }
   /** World point to [sx, sy, depth], or null behind the camera. */
   function project(x, y, z) {
@@ -483,12 +533,18 @@ function colonyPlayer(RUN) {
     label('nest', nest.x, nest.y, NEST_R * 0.8, '#e8dcc8');
   }
 
-  function label(text, x, y, z, colour, sub) {
+  // Labels are drawn after the ants, so a name is never hidden under them.
+  let labels = [];
+  const label = (...a) => labels.push(a);
+  function drawLabel(text, x, y, z, colour, sub) {
     const p = project(x, y, z);
     if (!p) return;
     const fs = 11.5 * dpr();
     g.font = `600 ${fs}px system-ui, sans-serif`;
     g.textAlign = 'center';
+    // a name at the edge of a narrow frame is kept on the screen
+    const half = (Number(g.measureText(text).width) || 0) / 2 + 3 * dpr();
+    p[0] = Math.max(half, Math.min(W - half, p[0]));
     g.lineWidth = 3 * dpr();
     g.strokeStyle = 'rgba(8,10,6,0.85)';
     g.strokeText(text, p[0], p[1]);
@@ -569,8 +625,8 @@ function colonyPlayer(RUN) {
   let shown = [];
   /** One ant, as a small figure: head, thorax and abdomen along its heading, six legs, a crumb when carrying. */
   function drawAnt(a, p, i) {
-    const L = antLen();
     const px = focal / p[2];
+    const L = Math.min(antLen(), (34 * dpr()) / px); // never more than 34 px long on the screen
     const len = L * px;
     const hx = Math.cos(a.yaw);
     const hy = Math.sin(a.yaw);
@@ -628,13 +684,13 @@ function colonyPlayer(RUN) {
     if (crumb) {
       const b = along(0.52 * L, 0.2 * L);
       if (b) {
-        const rr = Math.max(1.8, (focal / b[2]) * 0.2 * L);
+        const rr = Math.max(1.6, (focal / b[2]) * 0.13 * L);
         g.globalCompositeOperation = 'lighter';
-        const gl = g.createRadialGradient(b[0], b[1], 0, b[0], b[1], rr * 3);
-        gl.addColorStop(0, `rgba(${crumb.join(',')},0.7)`);
+        const gl = g.createRadialGradient(b[0], b[1], 0, b[0], b[1], rr * 2);
+        gl.addColorStop(0, `rgba(${crumb.join(',')},0.5)`);
         gl.addColorStop(1, `rgba(${crumb.join(',')},0)`);
         g.fillStyle = gl;
-        g.fillRect(b[0] - rr * 3, b[1] - rr * 3, rr * 6, rr * 6);
+        g.fillRect(b[0] - rr * 2, b[1] - rr * 2, rr * 4, rr * 4);
         g.globalCompositeOperation = 'source-over';
         g.fillStyle = `rgb(${crumb.join(',')})`;
         g.beginPath();
@@ -668,7 +724,17 @@ function colonyPlayer(RUN) {
     }
     list.sort((u, v) => v.p[2] - u.p[2]);
     shown = list;
-    for (const { i, a, p } of list) drawAnt(a, p, i);
+    // An ant too near the camera is faded, then left out: the followed one stays.
+    const near = 5 * antLen();
+    for (const { i, a, p } of list) {
+      const keep = i === picked;
+      if (!keep && p[2] < near) continue;
+      g.globalAlpha = keep ? 1 : Math.min(1, (p[2] - near) / near);
+      drawAnt(a, p, i);
+    }
+    g.globalAlpha = 1;
+    for (const l of labels) drawLabel(...l);
+    labels = [];
 
     // The picked ant: a ring and its neuron's id.
     const hit = picked >= 0 && list.find((d) => d.i === picked);
@@ -717,7 +783,9 @@ function colonyPlayer(RUN) {
     const b = document.createElement('div');
     b.className = 'band';
     b.style.left = `${((ms - T0) / (END - T0)) * 100}%`;
-    b.style.width = `${(((marks[j + 1]?.[0] ?? END) - ms) / (END - T0)) * 100}%`;
+    // two rows, each label as wide as the room to the next one on its row; the tick stays where the label is cut off
+    b.style.top = j % 2 ? '17px' : '0';
+    b.style.width = `${(((marks[j + 2]?.[0] ?? END) - ms) / (END - T0)) * 100}%`;
     b.textContent = text;
     b.onclick = () => jump(ms);
     bands.appendChild(b);
@@ -884,7 +952,7 @@ function colonyPlayer(RUN) {
     const r = canvas.getBoundingClientRect();
     W = canvas.width = Math.round(r.width * devicePixelRatio);
     H = canvas.height = Math.round(r.height * devicePixelRatio);
-    if (!cam.hand && !cam.chase) cam.dist = fitDist() * cam.k;
+    if (!cam.hand && !cam.chase) views[cam.view]();
   }
   addEventListener('resize', resize);
   resize();

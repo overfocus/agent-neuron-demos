@@ -221,7 +221,7 @@ html,body{margin:0;height:100%;background:#0b0d0a;color:#d8dccf;font:13px system
 #bar{position:absolute;left:0;right:0;bottom:0;padding:10px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
 #row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #seek{flex:1;min-width:160px}
-#bands{position:relative;height:18px;margin-top:6px}
+#bands{position:relative;height:34px;margin-top:6px}
 .band{position:absolute;top:0;height:16px;border-left:1px solid rgba(255,255,255,.4);padding-left:4px;font-size:11px;opacity:.8;overflow:hidden;white-space:nowrap;cursor:pointer}
 button,select{background:#232a1f;color:inherit;border:1px solid #444e3c;border-radius:5px;padding:4px 10px;font:inherit}
 label{opacity:.8}

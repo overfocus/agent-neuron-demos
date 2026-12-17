@@ -34,6 +34,9 @@
 // sample unless --export-sample), each as {type, t, id, from, to, neuron, reason, replyTo, cause,
 // status} and, of its payload, only the field the hint's key names (food). A `to` list keeps the
 // other neurons and the ants in the sample. Errors are kept whatever ant they name.
+// An ant's answer and its forwarded signal say `food` = the food the trip actually went to (where the
+// engine's draw sent it, read from the signal whose `cause` is the answer's id), and `meant` = the food
+// the ant named, when that differs; an answer the draw sent nowhere is kept as it was.
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -135,20 +138,48 @@ export function slimEvent(e, { sample, key }) {
   return o;
 }
 
-/** One pass over the stream: the slimmed events to `out` (a stream); how many were written. */
+/**
+ * One pass over the stream: the slimmed events to `out` (a stream); how many were written.
+ * An ant's answer names the food it MEANT (its rumour of the nest's drum), but the engine's draw
+ * sends the trip where the ground says: the answer's forward, the signal whose `cause` is the answer's
+ * id, goes to a food. So that a viz reading the key (food) sees where the ant really went, both the
+ * answer and its signal say that food, and the one the ant meant is kept as `meant` when it differs.
+ * An answer with no signal after it (the draw sent it nowhere) stays as the ant said it.
+ */
 export async function slimStream(file, out, { sample, key }) {
   let sent = 0;
   const ANTHEAD = /^\{"type":"\w+","t":\d+,"id":"\d+","from":"a-(\d+)"/;
+  const pending = new Map(); // an ant's answer id -> its slimmed event, until its signal comes
+  const write = (s) => {
+    out.write(`${JSON.stringify(s)}\n`);
+    sent += 1;
+  };
   for await (const l of readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity })) {
     if (!l) continue;
     const m = ANTHEAD.exec(l);
     if (m && Number(m[1]) % sample && !l.includes('"error"')) continue; // an ant's own: only the sample's are read in full
-    const s = slimEvent(JSON.parse(l), { sample, key });
-    if (s) {
-      out.write(`${JSON.stringify(s)}\n`);
-      sent += 1;
+    const e = JSON.parse(l);
+    const s = slimEvent(e, { sample, key });
+    if (!s) continue;
+    if (s.type === 'answer' && ANT.test(s.from ?? '') && s.payload) {
+      pending.set(s.id, s);
+      continue;
     }
+    const a = s.type === 'signal' && ANT.test(s.from ?? '') ? pending.get(s.cause) : null;
+    if (a) {
+      pending.delete(s.cause);
+      const went = s.to?.[0];
+      if (went && !ANT.test(went) && s.payload && a.payload.data[key] !== went) {
+        for (const x of [a, s]) {
+          x.payload.data.meant = x.payload.data[key];
+          x.payload.data[key] = went;
+        }
+      }
+      write(a);
+    }
+    write(s);
   }
+  for (const a of pending.values()) write(a);
   return sent;
 }
 

@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { RUNS } from '../lib/engine.mjs';
 import { vizHint } from '../demos/colony/demo.mjs';
 import { chance, thetaOf } from '../demos/colony/neurons/host.mjs';
-import { factsOf, foldStream, refreshExport, slimEvent, tallyFacts } from '../demos/colony/export.mjs';
+import { factsOf, foldStream, refreshExport, slimEvent, slimStream, tallyFacts } from '../demos/colony/export.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const VIEWER = fs.readFileSync(path.join(ROOT, 'demos/colony/viewer.js'), 'utf8');
@@ -98,13 +98,13 @@ test('what the run says at a time: the ground evaporates, the stock steps, deliv
   assert.equal(player.colonyLeading(ix, 500), -1);
 });
 
-test('chase camera: behind the ant along its heading at ground level, looking ahead of it; a longer ant from further off', () => {
+test('chase camera: behind the ant along its heading and above it, looking down the path ahead of it; a longer ant from further off', () => {
   const c = player.colonyChase([10, 20], 0, 10);
-  assert.deepEqual([...c.eye], [-50, 20, 17]);
-  assert.ok(c.eye[2] < 3 * 10, 'at ground level');
+  assert.deepEqual([...c.eye], [-110, 20, 60]);
+  assert.ok(c.eye[2] > 3 * 10 && c.look[2] === 0, 'above it, looking down the path to the ground ahead');
   assert.ok(c.look[0] > 10, 'looks ahead of it');
   const north = player.colonyChase([10, 20], Math.PI / 2, 10); // heading +y: the eye is at -y
-  assert.ok(Math.abs(north.eye[0] - 10) < 1e-9 && Math.abs(north.eye[1] + 40) < 1e-9);
+  assert.ok(Math.abs(north.eye[0] - 10) < 1e-9 && Math.abs(north.eye[1] + 100) < 1e-9);
   assert.ok(Math.hypot(...player.colonyChase([0, 0], 0, 30).eye) > Math.hypot(...c.eye.map((v, i) => v - [10, 20, 0][i])));
 });
 
@@ -228,6 +228,32 @@ test('events: all but the sampled ants\' traffic is dropped, an ant\'s to-list i
   assert.equal(slimEvent({ type: 'drop', t: 9, from: 'nest', to, neuron: 'a-3', reason: 'hops' }, o).reason, 'hops');
   assert.equal(slimEvent({ type: 'ground', t: 9, place: 'seeds', v: 2.5 }, o).place, 'seeds');
   assert.equal(slimEvent({ type: 'error', t: 9, from: 'a-1', code: 'timeout' }, o).type, 'error');
+});
+
+test('events: an ant\'s answer and signal say the food the trip went to, the one it meant kept as `meant`; an answer with no signal stays', async () => {
+  const dir = path.join(RUNS, 'colony-export', 'test-slim');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'stream.jsonl');
+  const pay = (food) => ({ type: 'json', data: { ant: 'a-0', food, trip: 400 } });
+  const lines = [
+    { type: 'answer', t: 7, id: '2', from: 'a-0', to: ['clock'], replyTo: '1', payload: pay('drop-3') },
+    { type: 'signal', t: 7, id: '3', from: 'a-0', to: ['honeydew'], cause: '2', payload: pay('drop-3') },
+    { type: 'answer', t: 8, id: '4', from: 'a-4', to: ['clock'], replyTo: '1', payload: pay('seeds') },
+    { type: 'signal', t: 8, id: '5', from: 'a-4', to: ['seeds'], cause: '4', payload: pay('seeds') },
+    { type: 'answer', t: 9, id: '6', from: 'a-8', to: ['clock'], replyTo: '1', payload: pay('berries') },
+    { type: 'answer', t: 9, id: '7', from: 'a-1', to: ['clock'], replyTo: '1', payload: pay('berries') },
+  ];
+  fs.writeFileSync(file, lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+  const got = [];
+  try {
+    await slimStream(file, { write: (x) => got.push(JSON.parse(x)) }, { sample: 4, key: 'food' });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+  assert.deepEqual(got.map((e) => e.id), ['2', '3', '4', '5', '6'], 'a-1 is not in the sample; the answers keep their order before their signals');
+  assert.deepEqual([got[0].payload.data, got[1].payload.data], [{ food: 'honeydew', meant: 'drop-3' }, { food: 'honeydew', meant: 'drop-3' }]);
+  assert.deepEqual([got[2].payload.data, got[3].payload.data], [{ food: 'seeds' }, { food: 'seeds' }], 'where it went is where it meant: no `meant`');
+  assert.deepEqual(got[4].payload.data, { food: 'berries' }, 'no signal after it: as the ant said it');
 });
 
 test('facts: deliveries, wasted trips, when a food ran dry and was found, drops, and the tally\'s ant calls with what they measure', () => {
