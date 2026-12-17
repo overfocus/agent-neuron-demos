@@ -1,0 +1,7 @@
+{
+  "version": "0.15",
+  "description": "A drone: flies its planned line to its slot and turns to its heading, keeps clear of drones nearer than 2 m, and reports where it got to and how it is turned. Every drone of a process is served by one program (share), which keeps each one's memory by the entry's id.",
+  "serve": ["node", "drone-serve.mjs"],
+  "share": true,
+  "timeout": 5000
+}
