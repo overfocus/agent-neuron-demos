@@ -167,6 +167,7 @@ test('follow: {type: "follow", id} from the parent picks that drone and chases i
   const send = (data, source = parent) => listeners.message({ source, data });
   const frame = () => raf.shift()(100);
   const body = els.body;
+  assert.equal(JSON.stringify(sent.splice(0)), JSON.stringify([{ type: 'ready' }]), 'held, it says it is listening once its frames are in');
   frame();
   send({ type: 'follow', id: 'd-1' });
   frame();
