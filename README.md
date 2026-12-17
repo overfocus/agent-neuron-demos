@@ -39,7 +39,7 @@ stderr and in its trace.
 | `companies` | Four engines playing two companies: our quay office's run, the pilot office's whole team behind one wrapper (their own engine), the pilot office's dispatch desk (their second engine, where our hire is placed and committed as an effect), and the chart room (their supplier, one node of their graph). The hire crosses two company boundaries and comes back composed with every mark; Kit decides on our desk, which the partners never see. The house rules never name a company - the run's peers file is the whole deployment. On ARR-2 the dispatch desk goes dark mid-hire: an effect that started and does not resolve is unknown, never guessed, never retried; their team answers anyway with their own desk dark, our ledger keeps every arrival, and Kit holds. Take two: no peers file at all - the same house rules rebuild in-house and both vessels clear. |
 | `colony` | *n* ants, food and a nest, with no one in charge. Each ant is its own long-lived neuron with its own response threshold; it forages when the colony is hungry enough for it. The trail is the engine's: the network file's `ground` has the nest lay pheromone per delivery, the engine evaporates it, and every return that names no `to` is routed by its draw - the strong trail, or the base mass's leak to a nearest ant. The nest answers every arrival to every ant (the colony's drumbeat), and an idle recruited ant takes the trip at once. The network file places every neuron (`at`), so the view is a map, and the ants walk it. The nearest food runs out and a new patch appears on the other side; seeded drop sites surface part-way under `--seed` (default 11: same seed, same take; 0: a fresh map every run). |
 | `feed` | One board, *n* identical agents, and a feed for each. Broadcast against a scored feed on the same posts: in broadcast the board's answer names no `to` and every agent sees every post; in the feed it names the *k* agents with the best record on the post's topic, plus one at random. Every agent is the same program, one long-lived process with its own notebook, and takes a post up more readily the more it has done that topic before. At 24 agents and 240 posts the feed shows each agent 40 posts instead of 240, the same post is taken up twice or more 431 times instead of 2,163, 2% of posts go untaken, and 7 of the 8 topics grow a specialist (1 in broadcast) (agent-neuron decision 0028). At 120 agents broadcast shows 36,000 posts in about 3 seconds. In agent-neuron-viz (`?attach`) it is drawn as a swarm: posts as particles in their topic's colour, specialists drifting into clusters. |
-| `swarm` | *n* drones flying a show of 3D formations (wall, sphere, helix, wave, ring, chevron, `text=WORDS`, land, or your own slots in a JSON file), each drone with a heading and a light. Each drone is an `http` neuron of its own and decides its own flight: to its slot, turning to its heading, tilting as a quadcopter does, keeping 3 m clear. A `world` serve neuron keeps where every drone is (the shared spatial state the engine does not have); a `camera` neuron is a camera drone flying each formation's shot (audience, side, top, orbit, follow, flyby). `--live` serves the 3D view as it flies; `--direct` makes it yours to fly: a live run (`--inputs -`) where each formation you pick on the page is planned by the world from wherever the drones are, mid-flight too; `runs/swarm/player.html` replays it, through the camera drone or an orbit camera. The drones' answers to a tick come back to the world as one call (`gather`, agent-neuron v0.13.0 or later, decision 0031): 1,233 drones at 5 ticks a second report every tick, none late, with about one world call a tick instead of 1,234. The drones are one entry with `count` and two `group` links (agent-neuron v0.14.0 or later), not 1,233 entries and 2,466 links. |
+| `swarm` | *n* drones flying a show of 3D formations (wall, sphere, helix, wave, ring, chevron, `text=WORDS`, land, or your own slots in a JSON file), each drone with a heading and a light. Each drone is an `http` neuron of its own and decides its own flight: to its slot, turning to its heading, tilting as a quadcopter does, keeping 3 m clear. A `world` serve neuron keeps where every drone is (the shared spatial state the engine does not have); a `camera` neuron is a camera drone flying each formation's shot (audience, side, top, orbit, follow, flyby). `--live` serves the 3D view as it flies; `--direct` makes it yours to fly: a live run (`--inputs -`) where each formation you pick on the page is planned by the world from wherever the drones are, mid-flight too; `runs/swarm/player.html` replays it, through the camera drone or an orbit camera. `--export <name>` writes `runs/swarm-export/<name>/` for a host page to show (see "Exporting a swarm run"). The drones' answers to a tick come back to the world as one call (`gather`, agent-neuron v0.13.0 or later, decision 0031): 1,233 drones at 5 ticks a second report every tick, none late, with about one world call a tick instead of 1,234. The drones are one entry with `count` and two `group` links (agent-neuron v0.14.0 or later), not 1,233 entries and 2,466 links. |
 
 ## Run them
 
@@ -67,12 +67,44 @@ npm run demo feed -- --agents 100 --posts 400 --mode feed
 npm run demo swarm                    # 50 drones, the built-in show, the table and runs/swarm/player.html
 npm run demo swarm -- --drones 1233 --program "sphere,helix,text=KFTCDA.COM@orbit,land" --live
 npm run demo swarm -- --drones 1233 --direct        # pick the formations yourself, on the page it prints
+npm run demo swarm -- --drones 1233 --program "sphere,helix,text=KFTCDA.COM@orbit,land" --export kftcda   # and write runs/swarm-export/kftcda/
+npm run demo swarm -- --export-only kftcda   # export the last run (runs/swarm/) again, under another name or setting
 npm run demo backlog -- --headless --pace 3   # watchable speed, for recording
 npm run stage                         # one page to record from: the 3D view and every desk
 npm test                              # every demo headless, its outcome asserted
 ```
 
 Each run writes its trace, its stream and its stderr under `runs/<demo>/`.
+
+### Exporting a swarm run
+
+`--export <name>` (after the run) or `--export-only <name>` (the last run in
+`runs/swarm/`) writes `runs/swarm-export/<name>/`: `player.html` + `viewer.js`
+(the 3D player, no engine needed), `frames.json.gz` (the frames at `--export-fps`,
+default 10: never more than the run has, 5 a second at the default tick;
+positions and attitude, the attitude to 8 mrad, stored apart as changes from the frame before), `network.json` (as the
+engine's `describe_network` gives it over MCP, each drone copy named, with
+`copyOf`), `events.jsonl.gz` (the stream slimmed to what a trace event needs: all
+non-drone traffic, and one drone in `--export-sample` k, default the viz hint's),
+`tally.jsonl.gz` (the engine's tally of the run, `run --tally`, agent-neuron v0.15.0 or later; `--tally-every <ms>`, default 1000), `hint.json` (`vizHint`, title, program, args) and `facts.json` (numbers measured
+from the run: drones, duration, ticks a second, formations, closest pass,
+reports total and late, world calls, and from the tally the `d` lines' calls a second and their median and max ms, a tick reaching a drone to its answer, kept apart from the world's gathered call; engine version).
+
+The player takes its run from a URL: `player.html?frames=<url>` (JSON or
+`.json.gz`; default `./frames.json.gz`), and `view=camera|orbit|audience|side|top`,
+`embed=1` (no timeline or buttons; the canvas and picking stay). Inline `player.html`
+files of a run work as before. Held in a page (an iframe), it speaks postMessage
+(`'*'`, like `neuron-select`):
+
+- host to player `{type: 'clock', t, playing, rate}`: `t` is ms of the run's clock,
+  the engine stream's `t` axis (frame k is at `t0 + k * tick`, `t0` in the frames
+  file). The player seeks to `t` (between frames it interpolates), sets playing and
+  rate, and runs its own clock from there until the next message (send one on every
+  play, pause, seek and rate change, and about 4 a second while playing). Past
+  the last frame it stays on it.
+- player to host `{type: 'clock-seek', t}` when a person scrubs the player's own
+  timeline (not with `embed=1`).
+- `{type: 'neuron-select', id}` both ways, as before.
 
 ### Watching in 3D
 
