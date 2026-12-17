@@ -16,7 +16,10 @@
 // The network: a `control` source (the ground station's clock and its show), a
 // `world` serve neuron (where every drone is: the shared spatial state the
 // engine does not have), and n drones, each an `http` neuron of its own on one
-// radio host (neurons/drone.mjs). Each tick the world's answer goes to every
+// radio host (neurons/drone.mjs), written as one entry `d` with `count`: the
+// engine makes it the neurons d-0 ... d-<n-1>, each with its own URL, and a
+// `group` link stands for a link to or from each (agent-neuron v0.14.0 or
+// later, decision 0031). Each tick the world's answer goes to every
 // drone; each drone answers where it flew to and how it is turned, and the
 // engine gathers those answers into one call of the world (`gather`, agent-neuron
 // v0.13.0 or later, decision 0031): one call a tick, not one a drone.
@@ -142,11 +145,12 @@ export function program(spec, n, s) {
 
 /** The network file: control, world, and n drones on the radio host. */
 export function network({ drones, port, frames, tick }) {
-  const ids = Array.from({ length: drones }, (_, i) => `d${String(i).padStart(String(drones - 1).length, '0')}`);
+  // The drones' neuron ids, as the engine names the copies of `d`.
+  const ids = Array.from({ length: drones }, (_, i) => `d-${i}`);
   return {
     ids,
     file: {
-      version: 0,
+      version: '0.14',
       name: 'swarm',
       description: `${drones} drones flying a program of formations. The world keeps where every drone is; each drone decides its own move.`,
       neurons: [
@@ -169,19 +173,22 @@ export function network({ drones, port, frames, tick }) {
           timeout: 5000,
           maxHops: 4,
         },
-        ...ids.map((id, i) => ({
-          id,
+        {
+          id: 'd',
           description: 'A drone: flies its planned line to its slot and turns to its heading, keeps clear of drones nearer than 2 m, and reports where it got to and how it is turned.',
-          http: `http://127.0.0.1:${port}/d/${i}`,
+          // n drones, d-0 ... d-<n-1>; {i} is each one's number.
+          count: drones,
+          http: `http://127.0.0.1:${port}/d/{i}`,
           timeout: 5000,
           maxHops: 4,
-        })),
+        },
       ],
       links: [
         { from: 'control', to: 'world' },
         { from: 'world', to: 'camera' },
         { from: 'camera', to: 'world' },
-        ...ids.flatMap((id) => [{ from: 'world', to: id }, { from: id, to: 'world' }]),
+        { from: 'world', to: 'd', group: true },
+        { from: 'd', to: 'world', group: true },
       ],
     },
   };
