@@ -78,7 +78,7 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
-  about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
+  about: 'Drones as http neurons or one shared serve program (on this machine or spread over peers), a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
   variants: ['--drones <n>', '--drones-as <http|serve>', '--peers <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--export-refresh <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
 };
 
