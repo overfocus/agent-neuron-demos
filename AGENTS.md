@@ -2,7 +2,11 @@
 
 Demos of agent-neuron's decision surface (Node 22, ESM, no dependencies). Each
 demo runs the agent-neuron Rust engine's command line (`neuron-engine run`)
-from the sibling checkout; see README.md.
+from the sibling checkout; see README.md. The exception is `city`, which runs
+in a web page: it uses a committed copy of the engine built as WebAssembly
+(`demos/city/engine/`, its commit in `engine/ENGINE`). After the page host
+changes in agent-neuron, run `npm run engine:page` there and
+`npm run city:engine` here.
 
 - Run `npm test` before you finish: every demo headless against the real
   engine, with its outcome asserted.
