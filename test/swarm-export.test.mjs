@@ -13,11 +13,28 @@ import { vizHint } from '../demos/swarm/demo.mjs';
 import { framesFile, refreshExport, slimEvent, slimFrame } from '../demos/swarm/export.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const player = vm.createContext({ Response, Blob, DecompressionStream, atob, URLSearchParams, Int16Array, Uint8Array });
+const player = vm.createContext({ ReadableStream, Response, Blob, DecompressionStream, atob, URLSearchParams, Int16Array, Uint8Array });
 vm.runInContext(fs.readFileSync(path.join(ROOT, 'demos/swarm/viewer.js'), 'utf8'), player);
 
 const b64 = (a) => Buffer.from(a.buffer, a.byteOffset, a.byteLength).toString('base64');
 const frameLine = (t, pos, extra = {}) => ({ t, ms: t * 200, formation: 'sphere', settled: 0.5, minSep: 3.14159, reports: 2, late: 0, pos: b64(new Int16Array(pos)), ...extra });
+
+test('progress: a percent with a length, KB without, never over 100', () => {
+  assert.equal(player.swarmProgress(0, 1000), 'Loading the show\u2026 0%');
+  assert.equal(player.swarmProgress(479, 1000), 'Loading the show\u2026 47%');
+  assert.equal(player.swarmProgress(2000, 1000), 'Loading the show\u2026 100%');
+  assert.equal(player.swarmProgress(204800, 0), 'Loading the show\u2026 200 KB');
+});
+
+test('load: reports bytes as they stream in, then parses', async () => {
+  const run = { n: 1, tick: 200, frames: [] };
+  const body = zlib.gzipSync(Buffer.from(JSON.stringify(run)));
+  const seen = [];
+  player.fetch = async () => ({ ok: true, headers: { get: () => String(body.length) }, body: new ReadableStream({ start(c) { c.enqueue(body.subarray(0, 10)); c.enqueue(body.subarray(10)); c.close(); } }) });
+  const got = await player.swarmLoad('x', (r, t) => seen.push([r, t]));
+  assert.equal(got.n, 1);
+  assert.deepEqual(seen, [[10, body.length], [body.length, body.length]]);
+});
 
 test('clock: follows the host\'s anchor at its rate, pauses, and ignores what is not a time', () => {
   const c = player.swarmClock();
