@@ -57,10 +57,37 @@ async function swarmParse(bytes) {
 function swarmUnpack(f, prev, q, dec) {
   const p = dec(f.pos);
   const a = dec(f.att);
-  if (prev) for (let i = 0; i < p.length; i++) (p[i] += prev.p[i]), (a[i] += prev.a[i]);
+  if (prev)
+    for (let i = 0; i < p.length; i++) {
+      p[i] += prev.p[i];
+      a[i] += prev.a[i];
+    }
   const six = new Int16Array(2 * p.length);
-  for (let i = 0; i < p.length / 3; i++) for (let j = 0; j < 3; j++) (six[6 * i + j] = p[3 * i + j]), (six[6 * i + 3 + j] = a[3 * i + j] * q);
+  for (let i = 0; i < p.length / 3; i++)
+    for (let j = 0; j < 3; j++) {
+      six[6 * i + j] = p[3 * i + j];
+      six[6 * i + 3 + j] = a[3 * i + j] * q;
+    }
   return { p, a, six };
+}
+
+/**
+ * The chase camera behind a drone (x, y, z in m, `yaw` the heading, radians) as the eye and the
+ * point it looks at: `back` m behind it along the heading, `up` above it, looking `back` m ahead of it.
+ * The caller passes a smoothed yaw (swarmEase); `scale` is the drone's drawn size, so a bigger
+ * drone is followed from further off.
+ */
+function swarmChase([x, y, z], yaw, scale = 1) {
+  const back = 4 + 3 * scale;
+  const up = 1.5 + scale;
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
+  return { eye: [x - c * back, y - s * back, z + up], look: [x + c * back, y + s * back, z], fov: 65 };
+}
+
+/** An angle eased toward `to` by the short way round: the share `dt * rate` of the gap (at most all of it). */
+function swarmEase(cur, to, dt, rate = 4) {
+  return cur + Math.atan2(Math.sin(to - cur), Math.cos(to - cur)) * Math.min(1, dt * rate);
 }
 
 function swarmPlayer(RUN) {
@@ -131,7 +158,9 @@ function swarmPlayer(RUN) {
   // The camera: an orbit about `mid`.
   // `auto`: the distance follows the formation's size (DIST times it) until you zoom.
   const DIST = 1.45; // fits a 50 degree view, with a margin
-  const cam = { yaw: -Math.PI / 2, pitch: 0.12, dist: size * DIST, spin: false, auto: true };
+  // `chase`: behind the picked drone (chaseYaw is its heading, eased); `before` is the camera it left.
+  const cam = { yaw: -Math.PI / 2, pitch: 0.12, dist: size * DIST, spin: false, auto: true, chase: false, chaseYaw: 0 };
+  let before = null;
   const views = {
     audience: () => Object.assign(cam, { drone: false, yaw: -Math.PI / 2, pitch: 0.12, spin: false, auto: true }),
     side: () => Object.assign(cam, { drone: false, yaw: 0, pitch: 0.12, spin: false, auto: true }),
@@ -156,7 +185,7 @@ function swarmPlayer(RUN) {
     return { eye: l(c0.eye, c1.eye), look: l(c0.look, c1.look), fov: c0.fov + (c1.fov - c0.fov) * a };
   }
   function setCamera(k, a) {
-    const dc = cam.drone ? droneCam(k, a) : null;
+    const dc = cam.chase && picked >= 0 ? swarmChase(sample(k, a, picked), cam.chaseYaw, scale) : cam.drone ? droneCam(k, a) : null;
     let look = mid;
     let fov = 50;
     if (dc) {
@@ -286,6 +315,8 @@ function swarmPlayer(RUN) {
     }
   }
 
+  const infoEls = Array.from({ length: 5 }, () => document.createElement('span'));
+  $('info').replaceChildren(...infoEls);
   function draw() {
     if (!F.length) return;
     const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
@@ -407,9 +438,18 @@ function swarmPlayer(RUN) {
 
     const f = F[k];
     $('name').textContent = f.formation;
-    $('info').textContent = `t ${(msOf(k) / 1000).toFixed(1)}s   settled ${Math.round(f.settled * 100)}%   closest ${
-      f.minSep == null ? '-' : `${f.minSep.toFixed(2)} m`
-    }   reports ${f.reports}/${n}${$('info').dataset.note ? `   ${$('info').dataset.note}` : ''}`;
+    // One span a figure: on a narrow frame the line breaks between them, not inside one.
+    [`t ${(msOf(k) / 1000).toFixed(1)}s`, `settled ${Math.round(f.settled * 100)}%`, `closest ${f.minSep == null ? '-' : `${f.minSep.toFixed(2)} m`}`, `reports ${f.reports}/${n}`, $('info').dataset.note ?? ''].forEach((t, j) => {
+      if (infoEls[j].textContent !== t) infoEls[j].textContent = t;
+    });
+    if (picked >= 0 && $('chase')) {
+      $('chase').textContent = cam.chase ? `following d-${picked}: ${f.formation}` : '';
+    }
+    if ($('follow')) {
+      $('follow').style.display = picked >= 0 ? 'inline-block' : 'none';
+      $('follow').setAttribute('aria-pressed', String(cam.chase));
+      $('follow').classList.toggle('on', cam.chase);
+    }
     $('seek').value = String(k);
   }
 
@@ -449,7 +489,12 @@ function swarmPlayer(RUN) {
     scale = Number(e.target.value);
     scaleByHand = true;
   };
-  for (const v of Object.keys(views)) if ($(`v-${v}`)) $(`v-${v}`).onclick = views[v];
+  for (const v of Object.keys(views))
+    if ($(`v-${v}`))
+      $(`v-${v}`).onclick = () => {
+        endChase(false);
+        views[v]();
+      };
   if (!hasDrone && !RUN.live) $('v-camera').style.display = 'none';
   else views.camera();
 
@@ -533,8 +578,24 @@ function swarmPlayer(RUN) {
   const idOf = (i) => `d-${i}`;
   const indexOf = (id) => (typeof id === 'string' && /^d-\d+$/.test(id) && Number(id.slice(2)) < n ? Number(id.slice(2)) : -1);
   const held = window.parent !== window;
+  /** Follow the picked drone: the chase camera, leaving the one in use to come back to. */
+  function startChase() {
+    if (picked < 0) return;
+    if (!cam.chase) before = { ...cam };
+    const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
+    cam.chaseYaw = sample(k, 0, picked)[3];
+    Object.assign(cam, { chase: true, drone: false, spin: false });
+  }
+  /** Leave the chase camera; `back`: return to the camera it left (false: a view or a drag is taking over). */
+  function endChase(back = true) {
+    if (cam.chase && back && before) Object.assign(cam, before);
+    cam.chase = false;
+    before = null;
+    if ($('chase')) $('chase').textContent = '';
+  }
   function pick(i, tell) {
     picked = i;
+    if (i < 0) endChase();
     document.body.dataset.picked = i >= 0 ? idOf(i) : '';
     if (tell && held) window.parent.postMessage({ type: 'neuron-select', id: i >= 0 ? idOf(i) : null }, '*');
   }
@@ -542,6 +603,15 @@ function swarmPlayer(RUN) {
     if (!held || e.source !== window.parent) return;
     const d = e.data;
     if (d?.type === 'neuron-select') pick(d.id === null ? -1 : indexOf(d.id), false);
+    else if (d?.type === 'follow') {
+      // {type: 'follow', id}: pick that drone and chase it; null (or an id that is no drone) goes back to the camera before.
+      const i = d.id === null ? -1 : indexOf(d.id);
+      if (i < 0) endChase();
+      else {
+        pick(i, false);
+        startChase();
+      }
+    }
     else if (d?.type === 'clock' && !RUN.live && clock.set(d, performance.now())) {
       synced = true;
       playing = clock.playing();
@@ -550,20 +620,42 @@ function swarmPlayer(RUN) {
     }
   });
 
-  // Drag to orbit, click to pick a drone, wheel to come nearer.
+  // Drag to orbit, pinch or wheel to come nearer, tap to pick a drone. Any of them takes the camera
+  // from the camera drone and from the chase.
   let drag = null;
   let pressed = null;
+  let pinch = null;
+  const touches = new Map(); // pointer id to [x, y], those down
+  const spread = () => Math.hypot(...[0, 1].map((a) => [...touches.values()][0][a] - [...touches.values()][1][a])) || 1;
+  const leave = () => {
+    endChase(false);
+    cam.drone = false;
+    cam.auto = false;
+  };
   canvas.onpointerdown = (e) => {
-    drag = [e.clientX, e.clientY];
-    pressed = [e.clientX, e.clientY];
+    touches.set(e.pointerId, [e.clientX, e.clientY]);
     canvas.setPointerCapture(e.pointerId);
+    if (touches.size === 1) {
+      drag = [e.clientX, e.clientY];
+      pressed = [e.clientX, e.clientY];
+    } else if (touches.size === 2) {
+      drag = pressed = null;
+      pinch = { d: spread(), dist: cam.dist };
+    }
   };
   canvas.onpointermove = (e) => {
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pinch && touches.size === 2) {
+      leave();
+      cam.dist = Math.max(5, Math.min(size * 8, (pinch.dist * pinch.d) / spread()));
+      return;
+    }
     if (!drag) return;
-    if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4) {
-      // A drag, not a click: leave the camera drone and the turning.
+    // A finger moves more than a mouse in a tap: 10 px before it is a drag.
+    if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > (e.pointerType === 'mouse' ? 4 : 10)) {
       pressed = null;
       cam.spin = false;
+      endChase(false);
       cam.drone = false;
     }
     if (pressed) return;
@@ -572,28 +664,40 @@ function swarmPlayer(RUN) {
     drag = [e.clientX, e.clientY];
   };
   canvas.onpointerup = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
     drag = null;
     if (!pressed) return;
     pressed = null;
-    // A click: the nearest drone drawn within 14 px of it, or none.
+    // A tap: the nearest drone drawn within 14 px of it (28 for a finger), or none.
     const r = canvas.getBoundingClientRect();
     const x = ((e.clientX - r.left) * W) / r.width;
     const y = ((e.clientY - r.top) * H) / r.height;
     let best = -1;
-    let bestD = 14 * (W / r.width);
+    let bestD = (e.pointerType === 'mouse' ? 14 : 28) * (W / r.width);
     for (const d of shown) {
       const dd = Math.hypot(d.p[0] - x, d.p[1] - y);
       if (dd < bestD) [best, bestD] = [d.i, dd];
     }
     pick(best, true);
   };
+  canvas.onpointercancel = (e) => {
+    touches.delete(e.pointerId);
+    pinch = drag = pressed = null;
+  };
   canvas.onwheel = (e) => {
     e.preventDefault();
-    cam.auto = false;
-    cam.drone = false;
+    leave();
     cam.dist = Math.max(5, Math.min(size * 8, cam.dist * Math.exp(e.deltaY * 0.001)));
   };
+  if ($('follow'))
+    $('follow').onclick = () => {
+      if (cam.chase) endChase();
+      else startChase();
+    };
+  if ($('more')) $('more').onclick = () => $('bar').classList.toggle('open');
   addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') endChase();
     if (e.key === ' ') $('play').click();
     if (e.key === 'ArrowRight') jump(Math.min(F.length - 1, Math.floor(tau) + 1));
     if (e.key === 'ArrowLeft') jump(Math.max(0, Math.floor(tau) - 1));
@@ -647,6 +751,7 @@ function swarmPlayer(RUN) {
       else if (!RUN.live && tau >= F.length - 1) tau = 0;
     }
     if (cam.spin) cam.yaw += dt * 0.12;
+    if (cam.chase && picked >= 0 && F.length) cam.chaseYaw = swarmEase(cam.chaseYaw, sample(Math.max(0, Math.min(P.length - 1, Math.floor(tau))), 0, picked)[3], dt);
     // Ease the camera toward the formation in the air now.
     const f = fit[Math.max(0, Math.min(fit.length - 1, Math.floor(tau)))];
     if (f && cam.auto) {

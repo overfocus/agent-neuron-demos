@@ -69,6 +69,7 @@ npm run demo swarm -- --drones 1233 --program "sphere,helix,text=KFTCDA.COM@orbi
 npm run demo swarm -- --drones 1233 --direct        # pick the formations yourself, on the page it prints
 npm run demo swarm -- --drones 1233 --program "sphere,helix,text=KFTCDA.COM@orbit,land" --export kftcda   # and write runs/swarm-export/kftcda/
 npm run demo swarm -- --export-only kftcda   # export the last run (runs/swarm/) again, under another name or setting
+npm run demo swarm -- --export-refresh kftcda  # an export again without its run: only the player and the hint are rewritten
 npm run demo backlog -- --headless --pace 3   # watchable speed, for recording
 npm run stage                         # one page to record from: the 3D view and every desk
 npm test                              # every demo headless, its outcome asserted
@@ -105,6 +106,24 @@ files of a run work as before. Held in a page (an iframe), it speaks postMessage
 - player to host `{type: 'clock-seek', t}` when a person scrubs the player's own
   timeline (not with `embed=1`).
 - `{type: 'neuron-select', id}` both ways, as before.
+- host to player `{type: 'follow', id}`: `id` a drone (`d-N`) picks it and switches to the
+  chase camera, flying behind and a little above it along its heading (eased, so it does not
+  jitter); `null` ends the chase and returns to the camera in use before. Only from the parent
+  window. A pick that is cleared (`neuron-select` with `null`), a drag, the wheel or a pinch, a
+  view button or Escape also end it. The player's own controls (not `embed=1`) have a "follow"
+  button, shown while a drone is picked, and a label names the drone and its formation.
+
+`hint.json` (`vizHint`) also says how a viz should name and follow agents here:
+`follow: 'agent', noun: 'drone'`.
+
+`--export-refresh <name>` brings an export up to date without its run (`runs/swarm/` holds only
+the last one): `player.html`, `viewer.js` and the hint's viz fields are written again; `sample`,
+title, program, args, frames, events, tally and facts stay as they were.
+
+On a phone (a frame at most 560 px wide) the player's controls are one row (play, timeline,
+speed, and a "views" button that opens the camera buttons and the size slider over the
+canvas), every control at least 40 px high, and the figures line breaks between figures. Touch:
+drag to orbit, pinch to zoom, tap to pick (a drone within 28 px of the finger).
 
 ### Watching in 3D
 

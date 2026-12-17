@@ -3,6 +3,8 @@
 //
 //   npm run demo swarm -- --drones 1233 --program "sphere,helix,text=KFTCDA.COM@orbit,land" --export kftcda
 //   npm run demo swarm -- --export-only kftcda       the last run (runs/swarm/), exported again
+//   npm run demo swarm -- --export-refresh kftcda   an export again without its run: only player.html, viewer.js and
+//                           hint.json's viz fields (vizHint) are rewritten; frames, events, tally and facts stay
 //   (also --export-fps <n> frames a second, default 10; --export-sample <k> one drone in k's traffic)
 //
 // writes runs/swarm-export/<name>/:
@@ -242,4 +244,23 @@ export async function exportRun(name, { dir = path.join(RUNS, 'swarm'), fps = 10
 
   const sizes = Object.fromEntries(fs.readdirSync(to).map((f) => [f, fs.statSync(path.join(to, f)).size]));
   return { dir: to, sizes, facts, frames: file.frames.length };
+}
+
+/**
+ * An export made before the player or the viz hint changed, brought up to date without the run
+ * it came from (runs/swarm/ holds only the last one): player.html and viewer.js are written again,
+ * and hint.json gets vizHint's fields again, keeping its `sample`, title, program and args (what
+ * the run's events were exported with). Everything else in the folder is left as it was.
+ */
+export function refreshExport(name) {
+  if (!/^[\w-]+$/.test(name)) throw new Error(`--export-refresh <name>: letters, digits, - and _ only, not '${name}'`);
+  const to = path.join(RUNS, 'swarm-export', name);
+  const hintFile = path.join(to, 'hint.json');
+  if (!fs.existsSync(hintFile)) throw new Error(`no export '${name}' in ${path.join(RUNS, 'swarm-export')}`);
+  const old = JSON.parse(fs.readFileSync(hintFile, 'utf8'));
+  const n = Number(old.args?.[old.args.indexOf('--drones') + 1]) || Number(/\d+/.exec(old.title)?.[0]);
+  fs.writeFileSync(hintFile, JSON.stringify({ ...old, ...vizHint(n), sample: old.sample }, null, 2));
+  fs.copyFileSync(path.join(HERE, 'viewer.js'), path.join(to, 'viewer.js'));
+  fs.writeFileSync(path.join(to, 'player.html'), page('<script src="viewer.js"></script>', old.title));
+  return { dir: to, sizes: Object.fromEntries(fs.readdirSync(to).map((f) => [f, fs.statSync(path.join(to, f)).size])) };
 }

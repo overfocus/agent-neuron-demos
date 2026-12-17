@@ -62,7 +62,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
-import { exportRun } from './export.mjs';
+import { exportRun, refreshExport } from './export.mjs';
 import { startHost } from './neurons/drone.mjs';
 import { planShow } from './plan.mjs';
 import { color, shape, SHAPES, text } from './shapes.mjs';
@@ -73,7 +73,7 @@ export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
   about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
-  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
+  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--export-refresh <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
 };
 
 export const DEFAULT_PROGRAM = 'wall,sphere,helix,text,chevron,wave,land';
@@ -256,10 +256,15 @@ export function page(scripts, title) {
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>
 html,body{margin:0;height:100%;background:#05070d;color:#cfd6e4;font:13px system-ui,sans-serif;overflow:hidden}
-#c{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none}
+#c{position:absolute;inset:0;width:100%;height:100%;cursor:grab;touch-action:none;-webkit-tap-highlight-color:transparent}
 #hud{position:absolute;left:16px;top:12px;pointer-events:none}
 #name{font-size:22px;font-weight:600;letter-spacing:.04em;color:#fff}
 #info{opacity:.75;margin-top:4px;font-variant-numeric:tabular-nums}
+#info span{display:inline-block;margin-right:1.2em}
+#chase{color:#fff;margin-top:4px}
+#views{display:contents}
+#more{display:none}
+#follow.on{border-color:#7fd1ff;background:#1d3a5c;color:#fff}
 #bar{position:absolute;left:0;right:0;bottom:0;padding:10px 16px 12px;background:linear-gradient(transparent,rgba(0,0,0,.65))}
 #row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #seek{flex:1;min-width:160px}
@@ -272,15 +277,37 @@ label{opacity:.8}
 #direct button.on{border-color:#7fd1ff;background:#1d3a5c;color:#fff}
 #direct input{background:#1c2230;color:inherit;border:1px solid #333c4f;border-radius:5px;padding:4px 8px;font:inherit}
 #direct .end{margin-top:10px;border-color:#7a3340}
+@media (pointer:coarse){button,select{min-height:40px;min-width:40px}#seek{height:40px}}
+/* a narrow frame (a phone, or the site's 280 to 350 px player): one row, the views behind a toggle */
+@media (max-width:560px),(max-height:480px) and (pointer:coarse){
+#hud{left:10px;top:8px;right:10px}
+#name{font-size:18px}
+#info{font-size:11px}
+#info span{margin-right:.8em}
+#bar{padding:6px 8px 8px}
+#row{flex-wrap:nowrap;gap:6px}
+button,select{min-height:40px;min-width:40px;padding:0 8px}
+#seek{flex:1;min-width:0;height:40px}
+#live{display:none}
+#bands{display:none}
+#more{display:block}
+#views{display:none;position:absolute;left:8px;right:8px;bottom:100%;margin-bottom:4px;padding:6px;gap:6px;grid-template-columns:repeat(3,1fr);background:rgba(16,23,38,.94);border:1px solid #333c4f;border-radius:8px}
+#bar.open #views{display:grid}
+#views label{grid-column:1/-1;display:flex;gap:8px;align-items:center;min-height:40px}
+#views label input{flex:1;height:40px;min-width:0}
+#follow{position:fixed;right:8px;top:8px}
+}
 </style></head><body>
 <canvas id="c"></canvas>
-<div id="hud"><div id="name"></div><div id="info"></div></div>
+<div id="hud"><div id="name"></div><div id="info"></div><div id="chase"></div></div>
 <div id="direct"></div>
 <div id="bar"><div id="row">
 <button id="play">pause</button><button id="live">live</button><input id="seek" type="range" min="0" value="0">
 <select id="speed"><option value="0.5">0.5x</option><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
-<button id="v-camera">camera</button><button id="v-audience">audience</button><button id="v-side">side</button><button id="v-top">top</button><button id="v-orbit">orbit</button><button id="v-fit">fit</button>
-<label>drone size <input id="size" type="range" min="1" max="12" step="0.5" value="4"></label>
+<button id="more" aria-label="camera views">views</button>
+<span id="views"><button id="v-camera">camera</button><button id="v-audience">audience</button><button id="v-side">side</button><button id="v-top">top</button><button id="v-orbit">orbit</button><button id="v-fit">fit</button>
+<label>drone size <input id="size" type="range" min="1" max="12" step="0.5" value="4"></label></span>
+<button id="follow" aria-pressed="false" style="display:none">follow</button>
 </div><div id="bands"></div></div>
 ${scripts}
 </body></html>`;
@@ -375,7 +402,7 @@ export const MENU = ['wall', 'sphere', 'helix', 'wave', 'ring', 'chevron', 'text
  * since they all fly the same one), one drone in `sample` of a big run's
  * traffic sent to the page; and beside it, this demo's live page.
  */
-export const vizHint = (drones) => ({ hub: 'world', key: 'shape', keys: [...MENU, 'custom'], cluster: false, sample: Math.max(1, Math.ceil(drones / 100)) });
+export const vizHint = (drones) => ({ hub: 'world', key: 'shape', keys: [...MENU, 'custom'], cluster: false, sample: Math.max(1, Math.ceil(drones / 100)), follow: 'agent', noun: 'drone' });
 
 /**
  * A directed show (--direct): the engine runs live, the ticks are sent from
@@ -442,6 +469,7 @@ function exported(r, say) {
 
 export async function main({ say = console.log, flags = [] } = {}) {
   const x = { fps: Number(flag(flags, 'export-fps', 10)), sample: flag(flags, 'export-sample', undefined), say };
+  if (flags.includes('--export-refresh')) return { code: 0, export: exported(refreshExport(flag(flags, 'export-refresh')), say) };
   if (flags.includes('--export-only')) return { code: 0, export: exported(await exportRun(flag(flags, 'export-only'), x), say) };
   const o = {
     drones: Number(flag(flags, 'drones', 50)),
