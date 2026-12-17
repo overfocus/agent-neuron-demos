@@ -118,8 +118,9 @@ test('chase camera: the heading eases the short way round, never past the target
 test('follow: {type: "follow", id} from the parent picks that ant and chases it, null goes back; others are ignored; a chase ended here is told to the parent; a clock message sets the time', () => {
   const noop = () => {};
   const els = {};
+  // The canvas refuses a non-finite number as a real one does: a NaN in the camera stops the page's loop.
   const el = (id) =>
-    (els[id] ??= { id, style: {}, dataset: {}, textContent: '', value: '', clientWidth: 900, classList: { toggle: noop, add: noop }, setAttribute: noop, getAttribute: noop, appendChild: noop, replaceChildren: noop, click: noop, getContext: () => new Proxy({}, { get: () => () => ({ addColorStop: noop }) }), getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }), setPointerCapture: noop, children: [] });
+    (els[id] ??= { id, style: {}, dataset: {}, textContent: '', value: '', clientWidth: 900, classList: { toggle: noop, add: noop }, setAttribute: noop, getAttribute: noop, appendChild: noop, replaceChildren: noop, click: noop, getContext: () => new Proxy({}, { get: (_, k) => (...a) => { if (a.some((v) => typeof v === 'number' && !Number.isFinite(v))) throw new Error(`a non-finite number drawn: ${String(k)}(${a})`); return { addColorStop: noop }; } }), getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }), setPointerCapture: noop, children: [] });
   const sent = [];
   const parent = { postMessage: (m) => sent.push(m) };
   const listeners = {};
@@ -197,6 +198,15 @@ test('trips from the stream: set out at the ant\'s message, home at the food\'s 
   assert.deepEqual(r.ground, [[20, 0, 1.235]]);
   assert.deepEqual(r.stock, [[[412, 59]], []], 'the stock a unit taken left, not an empty arrival');
   assert.deepEqual([r.t0, r.end, r.ticks, r.open], [0, 820, 1, 0]);
+  // Two units taken a few ms apart, the later-timed one saying it was the first: the stock never goes back up.
+  const g = foldStream(food);
+  g.push(sig('1', 0, 'a-0', 'seeds'));
+  g.push(sig('2', 0, 'a-1', 'seeds'));
+  g.push({ type: 'answer', id: '3', t: 1000, from: 'seeds', replyTo: '1', payload: { type: 'json', data: { ant: 'a-0', left: 1 } } });
+  g.push({ type: 'answer', id: '4', t: 1002, from: 'seeds', replyTo: '2', payload: { type: 'json', data: { ant: 'a-1', left: 0 } } });
+  g.push(sig('5', 0, 'a-2', 'seeds'));
+  g.push({ type: 'answer', id: '6', t: 998, from: 'seeds', replyTo: '5', payload: { type: 'json', data: { ant: 'a-2', left: 2 } } });
+  assert.deepEqual(g.result().stock[1].map((x) => x[1]), [2, 1, 0]);
 });
 
 test('the colony\'s model: a threshold from the ant\'s number, eager to reluctant, and a response that rises with hunger', () => {

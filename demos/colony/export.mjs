@@ -84,7 +84,9 @@ export function foldStream(foods) {
         if (!d.emptied) stock[p[1]].push([at, d.left]);
       }
     },
-    result: () => ({ trips: trips.sort((a, b) => a[2] - b[2] || a[0] - b[0]), ground, stock: stock.map((s) => s.sort((a, b) => a[0] - b[0])), t0: t0 ?? 0, end, ticks, open: pending.size }),
+    // The stock only goes down, but the arrivals' times are the middles of their trips, a few ms off
+    // the order they were served in: sorted by time, each says no more than the one before.
+    result: () => ({ trips: trips.sort((a, b) => a[2] - b[2] || a[0] - b[0]), ground, stock: stock.map((s) => s.sort((a, b) => a[0] - b[0]).map((x, k, all) => (all[k] = [x[0], Math.min(x[1], all[k - 1]?.[1] ?? x[1])]))), t0: t0 ?? 0, end, ticks, open: pending.size }),
   };
 }
 

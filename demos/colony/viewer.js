@@ -253,7 +253,7 @@ function colonyPlayer(RUN) {
   const mid = [nest.x * 0.5, nest.y * 0.5, 0];
   // The distance that fits the ground in a 50 degree view; a tall frame (a phone) is further, the ground being wider than it is deep.
   const fitDist = () => R * 1.55 * Math.max(1, Math.min(1.9, (H / Math.max(1, W)) * 0.95));
-  const cam = { yaw: -1.95, pitch: 0.7, dist: R * 1.55, spin: false, chase: false, chaseYaw: 0, hand: false }; // hand: the camera was moved by hand, so a resize leaves it
+  const cam = { yaw: -1.95, pitch: 0.7, dist: R * 1.55, spin: false, chase: false, chaseYaw: 0, hand: false, k: 1 }; // k: the view's share of the fitting distance; hand: the camera was moved by hand, so a resize leaves it
   let before = null; // the camera a chase left
   const views = {
     low: () => Object.assign(cam, { yaw: -1.95, pitch: 0.7, dist: fitDist(), spin: false, hand: false, k: 1 }),
@@ -317,7 +317,7 @@ function colonyPlayer(RUN) {
   }
 
   // Ant size: drawn larger than life so a big colony's ants are seen; the slider, or #size=, sets it by hand.
-  const autoScale = () => Math.max(3.5, Math.min(9, Math.round((3.5 * 900) / Math.max(300, canvas.clientWidth) * 2) / 2)); // a narrow frame draws them larger
+  const autoScale = () => Math.max(4.5, Math.min(10, Math.round((4.5 * 900) / Math.max(300, canvas.clientWidth) * 2) / 2)); // a narrow frame draws them larger
   let scale = autoScale();
   let scaleByHand = false;
   const antLen = () => 9 * scale; // map units
