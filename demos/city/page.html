@@ -1,0 +1,65 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The ant city</title>
+<style>
+html,body{margin:0;height:100%;background:#0b0d0a;color:#d8dccf;font:13px system-ui,sans-serif;overflow:hidden}
+#c{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair;touch-action:none;-webkit-tap-highlight-color:transparent}
+#hud{position:absolute;left:14px;top:10px;right:14px;pointer-events:none}
+#name{font-size:20px;font-weight:650;letter-spacing:.03em;color:#fff}
+#stat{opacity:.85;margin-top:3px;font-variant-numeric:tabular-nums}
+#engine{opacity:.6;margin-top:2px;font-size:11.5px;font-variant-numeric:tabular-nums}
+#story{margin-top:8px;white-space:pre-line;color:#f2dfb4;font-size:12.5px;line-height:1.5;max-width:520px;text-shadow:0 1px 2px #000}
+#hint{position:absolute;left:50%;top:68%;white-space:nowrap;transform:translate(-50%,-50%);padding:10px 16px;border-radius:999px;background:rgba(20,26,16,.78);border:1px solid #5d6b4c;color:#fff;font-weight:600;pointer-events:none;transition:opacity .6s}
+#hint.done{opacity:0}
+#toast{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);padding:8px 14px;border-radius:8px;background:rgba(20,26,16,.92);border:1px solid #5d6b4c;opacity:0;transition:opacity .3s;pointer-events:none;max-width:86%;text-align:center}
+#toast.on{opacity:1}
+#card{position:absolute;right:14px;top:10px;width:300px;max-height:calc(100% - 90px);overflow:auto;padding:10px 12px;border-radius:10px;background:rgba(16,20,13,.9);border:1px solid #444e3c}
+#card h2{margin:0;font-size:15px;color:#fff;display:flex;justify-content:space-between;align-items:center}
+#card .doing{margin-top:2px;color:#f2dfb4}
+#card .theta{margin-top:4px;opacity:.7;font-size:11.5px}
+#card ol{list-style:none;margin:8px 0 0;padding:0}
+#card li{padding:5px 0;border-top:1px solid #2d3527;line-height:1.35}
+#card .t{color:#8fbf6a;font-variant-numeric:tabular-nums;margin-right:4px}
+#card .raw{display:block;opacity:.5;font:11px ui-monospace,monospace}
+#card .row{display:flex;gap:6px;margin-top:8px}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:10px 14px 12px;background:linear-gradient(transparent,rgba(0,0,0,.7))}
+#row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#views{display:contents}
+#more{display:none}
+button,select{background:#232a1f;color:inherit;border:1px solid #444e3c;border-radius:6px;padding:5px 11px;font:inherit;cursor:pointer}
+button.on{border-color:#e6b84c;background:#4a3a14;color:#fff}
+#loading[hidden],#back[hidden]{display:none}
+#back{color:#9fd47a;text-decoration:none;margin-left:auto;padding:5px 4px;white-space:nowrap}
+#loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:#0b0d0a;color:#fff;font:600 18px system-ui,sans-serif;z-index:5}
+@media (pointer:coarse){button,select{min-height:40px;min-width:40px}}
+@media (max-width:640px){
+#name{font-size:17px}
+#stat,#engine{font-size:11px}
+#story{font-size:11.5px;max-width:none}
+#card{left:8px;right:8px;width:auto;top:auto;bottom:62px;max-height:42%}
+#bar{padding:6px 8px 8px}
+#row{flex-wrap:nowrap;gap:6px}
+#more{display:block}
+#views{display:none;position:absolute;left:8px;right:8px;bottom:100%;margin-bottom:4px;padding:6px;gap:6px;grid-template-columns:repeat(4,1fr);background:rgba(24,30,20,.95);border:1px solid #444e3c;border-radius:8px}
+#bar.open #views{display:grid}
+}
+</style></head><body>
+<canvas id="c"></canvas>
+<div id="hud"><div id="name">The ant city</div><div id="stat"></div><div id="engine"></div><div id="story"></div></div>
+<div id="hint">Tap the ground to drop food</div>
+<div id="toast" role="status"></div>
+<aside id="card" hidden aria-live="polite">
+<h2><span id="card-id"></span><button id="close" aria-label="close">&times;</button></h2>
+<div class="doing" id="card-doing"></div>
+<div class="theta" id="card-theta"></div>
+<div class="row"><button id="follow" aria-pressed="false">follow</button></div>
+<ol id="card-log"></ol>
+</aside>
+<div id="bar"><div id="row">
+<button id="play">pause</button>
+<select id="speed" aria-label="speed"><option value="1" selected>1x</option><option value="2">2x</option><option value="4">4x</option></select>
+<button id="more" aria-label="more">more</button>
+<span id="views"><button id="v-low">low</button><button id="v-top">top</button><button id="v-side">side</button><button id="reset">new colony</button></span>
+<a id="back" href="/colony" hidden>&larr; agent-neuron</a>
+</div></div>
+<div id="loading">Loading the engine&hellip;</div>
+<script type="module" src="player.js"></script>
+</body></html>

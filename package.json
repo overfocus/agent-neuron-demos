@@ -16,6 +16,7 @@
     "pin": "node bin/pin.mjs",
     "stage": "node bin/stage.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
-    "check": "node --test --test-concurrency=1 test/*.test.mjs"
+    "check": "node --test --test-concurrency=1 test/*.test.mjs",
+    "city:engine": "node bin/city-engine.mjs"
   }
 }
