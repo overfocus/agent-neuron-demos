@@ -463,9 +463,9 @@
   // and may make one: {type: "neuron-select", id} with the drone's neuron id.
   let picked = -1;
   let shown = [];
-  const width = String(Math.max(0, n - 1)).length;
-  const idOf = (i) => `d${String(i).padStart(width, '0')}`;
-  const indexOf = (id) => (typeof id === 'string' && /^d\d+$/.test(id) && Number(id.slice(1)) < n ? Number(id.slice(1)) : -1);
+  // The engine names the drones d-0 ... d-<n-1>, the copies of the counted entry `d`.
+  const idOf = (i) => `d-${i}`;
+  const indexOf = (id) => (typeof id === 'string' && /^d-\d+$/.test(id) && Number(id.slice(2)) < n ? Number(id.slice(2)) : -1);
   const held = window.parent !== window;
   function pick(i, tell) {
     picked = i;
