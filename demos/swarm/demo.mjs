@@ -62,6 +62,7 @@ import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { runDir } from '../../lib/engine.mjs';
 import { startRun } from '../../lib/run.mjs';
+import { exportRun } from './export.mjs';
 import { startHost } from './neurons/drone.mjs';
 import { planShow } from './plan.mjs';
 import { color, shape, SHAPES, text } from './shapes.mjs';
@@ -72,7 +73,7 @@ export const meta = {
   name: 'swarm',
   title: 'The drone swarm: n drones flying a program of 3D formations',
   about: 'Drones as http neurons, a world neuron for where they are, and a show of 3D formations with a heading and a light a drone; how long each takes to settle, how close drones come, and a 3D player of the run.',
-  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>'],
+  variants: ['--drones <n>', '--program <name[@shot][:seconds],...|file.json>', '--tick <ms>', '--spacing <m>', '--live', '--direct', '--minutes <n>', '--export <name>', '--export-only <name>', '--tally-every <ms>', '--export-fps <n>', '--export-sample <k>'],
 };
 
 export const DEFAULT_PROGRAM = 'wall,sphere,helix,text,chevron,wave,land';
@@ -247,12 +248,11 @@ const frameOf = (f) => ({ t: f.t, formation: f.formation, settled: f.settled, mi
 
 /** runs/swarm/player.html: the frames and the 3D viewer, one file. */
 function player(frames, out, { drones, tick, title }) {
-  fs.writeFileSync(out, page({ n: drones, tick, frames: frames.map(frameOf) }, title));
+  fs.writeFileSync(out, inline({ n: drones, tick, frames: frames.map(frameOf) }, title));
 }
 
-/** The viewer's page around a run (all its frames, or none yet and `live`). */
-function page(run, title) {
-  const viewer = fs.readFileSync(path.join(HERE, 'viewer.js'), 'utf8');
+/** The viewer's page around a run (all its frames, or none yet and `live`); `scripts` is what follows the markup. */
+export function page(scripts, title) {
   const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title>
 <style>
 html,body{margin:0;height:100%;background:#05070d;color:#cfd6e4;font:13px system-ui,sans-serif;overflow:hidden}
@@ -282,10 +282,15 @@ label{opacity:.8}
 <button id="v-camera">camera</button><button id="v-audience">audience</button><button id="v-side">side</button><button id="v-top">top</button><button id="v-orbit">orbit</button><button id="v-fit">fit</button>
 <label>drone size <input id="size" type="range" min="1" max="12" step="0.5" value="4"></label>
 </div><div id="bands"></div></div>
-<script>const RUN=${JSON.stringify(run)};</script>
-<script>${viewer.replace(/<\/script/gi, '<\\/script')}</script>
+${scripts}
 </body></html>`;
   return html;
+}
+
+/** The page with the run inline (player.html, the live page). */
+function inline(run, title) {
+  const viewer = fs.readFileSync(path.join(HERE, 'viewer.js'), 'utf8');
+  return page(`<script>const RUN=${JSON.stringify(run)};</script>\n<script>${viewer.replace(/<\/script/gi, '<\\/script')}</script>`, title);
 }
 
 /**
@@ -325,7 +330,7 @@ function startLive({ frames, drones, tick, expected, title, direct }) {
   const timer = setInterval(pump, 100);
   const server = http.createServer((req, res) => {
     if (req.url === '/') {
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page({ n: drones, tick, frames: [], live: true, expected, ...(direct && { direct: direct.menu }) }, title));
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(inline({ n: drones, tick, frames: [], live: true, expected, ...(direct && { direct: direct.menu }) }, title));
     } else if (direct && req.method === 'POST' && (req.url === '/formation' || req.url === '/end')) {
       const body = [];
       req.on('data', (c) => body.push(c));
@@ -406,7 +411,7 @@ async function directed(o, { dir, frames, netFile, say }) {
     return { formation: label };
   };
   const live = await startLive({ frames, drones: o.drones, tick: o.tick, expected: null, title: `swarm: ${o.drones} drones (directed)`, direct: { menu: MENU, formation, end } });
-  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, network: netFile, tail: false, swarm: vizHint(o.drones), view: live.url });
+  run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones (directed)`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, tail: false, swarm: vizHint(o.drones), view: live.url });
   run.send({ source: 'control', payload: { start: SHAPES.pad(o.drones, o.spacing) } });
   let t = 0;
   clock = setInterval(() => run.send({ source: 'control', payload: { t: ++t, dt: o.tick / 1000 } }), o.tick);
@@ -428,7 +433,16 @@ async function directed(o, { dir, frames, netFile, say }) {
   return { run, live, show };
 }
 
+/** Print what an export wrote. */
+function exported(r, say) {
+  say(`exported ${r.dir}`);
+  for (const [f, b] of Object.entries(r.sizes)) say(`  ${f.padEnd(16)}${(b / 1024).toFixed(1).padStart(9)} KB`);
+  return r;
+}
+
 export async function main({ say = console.log, flags = [] } = {}) {
+  const x = { fps: Number(flag(flags, 'export-fps', 10)), sample: flag(flags, 'export-sample', undefined), say };
+  if (flags.includes('--export-only')) return { code: 0, export: exported(await exportRun(flag(flags, 'export-only'), x), say) };
   const o = {
     drones: Number(flag(flags, 'drones', 50)),
     tick: Number(flag(flags, 'tick', 200)),
@@ -436,6 +450,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
     program: flag(flags, 'program', DEFAULT_PROGRAM),
     direct: flags.includes('--direct'),
     minutes: Number(flag(flags, 'minutes', 15)),
+    tallyEvery: Number(flag(flags, 'tally-every', 1000)),
   };
   const dir = runDir('swarm');
   const frames = path.join(dir, 'frames.jsonl');
@@ -462,7 +477,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
         ? await startLive({ frames, drones: o.drones, tick: o.tick, expected: Math.round((total * 1000) / o.tick), title: `swarm: ${o.drones} drones (live)` })
         : null;
       if (live) say(`watch it live: ${live.url}`);
-      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, network: netFile, inputs: inFile, tail: false, swarm: vizHint(o.drones), ...(live && { view: live.url }) });
+      run = startRun({ name: 'swarm', title: `swarm: ${o.drones} drones`, dir, tally: path.join(dir, 'tally.jsonl'), tallyEvery: o.tallyEvery, network: netFile, inputs: inFile, tail: false, swarm: vizHint(o.drones), ...(live && { view: live.url }) });
     }
     const { code } = await run.done;
     live?.end();
@@ -492,6 +507,8 @@ export async function main({ say = console.log, flags = [] } = {}) {
     const s = summarize(fr, show, o, dropped);
     const failures = Object.values(failed).reduce((a, b) => a + b, 0);
     const html = path.join(dir, 'player.html');
+    const args = flags.filter((f, i) => !/^--export/.test(f) && !/^--export/.test(flags[i - 1] ?? ''));
+    fs.writeFileSync(path.join(dir, 'run.json'), JSON.stringify({ drones: o.drones, tick: o.tick, title: `swarm: ${o.drones} drones`, program: o.direct ? 'directed' : o.program, args, show: show.map((f) => ({ name: f.name, seconds: f.seconds })), dropped }));
     player(fr, html, { drones: o.drones, tick: o.tick, title: `swarm: ${o.drones} drones` });
 
     say('');
@@ -504,7 +521,8 @@ export async function main({ say = console.log, flags = [] } = {}) {
     say(`ticks ${s.ticks}; drone reports on time ${(s.meanReported * 100).toFixed(1)}% on average, ${Math.round(s.worstReported * 100)}% at worst, ${(s.lateReports * 100).toFixed(1)}% a tick or more late, ${s.lostReports} lost; the clock ran at ${s.pace.toFixed(2)}x its schedule`);
     say(`${host.stats.calls} drone calls on ${host.stats.connections} connections in ${seconds.toFixed(1)}s; ${failures ? `${failures} calls failed (${Object.entries(failed).map(([k, v]) => `${k} ${v}`).join(', ')})` : 'no call failed'}; the run drawn: ${html}`);
     say('(90% in: seconds until nine drones in ten were within 1 m of their slot; <1 m: frames with two drones nearer than 1 m)');
-    return { code, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, worldCalls, ...s, frames: fr, files: { html, frames, network: netFile } };
+    const exp = flags.includes('--export') ? exported(await exportRun(flag(flags, 'export'), x), say) : null;
+    return { code, export: exp, seconds, options: o, calls: host.stats.calls, connections: host.stats.connections, failed, failures, worldCalls, ...s, frames: fr, files: { html, frames, network: netFile } };
   } finally {
     await host.close();
   }

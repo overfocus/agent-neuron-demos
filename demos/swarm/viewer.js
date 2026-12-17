@@ -13,7 +13,57 @@
 // yaw, then pitch (nose up), then roll (right wing down), with its light
 // glowing under it. Far away, a drone is its light alone.
 /* global RUN */
-(() => {
+
+/**
+ * The shared clock: a host page (agent-neuron-viz) sends {type: 'clock', t, playing, rate}, t in
+ * ms of the run's clock (the axis of the stream events' t). The clock runs from that anchor, at
+ * that rate, until the next message. `now` is any monotonic ms clock (performance.now()).
+ */
+function swarmClock() {
+  let a = { ms: 0, at: 0, playing: false, rate: 1 };
+  return {
+    /** Follow a message; false (and nothing changed) when its t is not a number. */
+    set(m, now) {
+      if (!m || typeof m.t !== 'number' || !Number.isFinite(m.t)) return false;
+      a = { ms: m.t, at: now, playing: m.playing === true, rate: typeof m.rate === 'number' && m.rate > 0 && Number.isFinite(m.rate) ? m.rate : a.rate };
+      return true;
+    },
+    at: (now) => a.ms + (a.playing ? (now - a.at) * a.rate : 0),
+    playing: () => a.playing,
+    rate: () => a.rate,
+  };
+}
+
+/** A run from a URL: JSON, or gzipped JSON whether or not the server already decoded it (gzip's first two bytes tell). */
+async function swarmLoad(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url}: ${r.status}`);
+  return swarmParse(new Uint8Array(await r.arrayBuffer()));
+}
+async function swarmParse(bytes) {
+  const gz = bytes[0] === 0x1f && bytes[1] === 0x8b;
+  const raw = gz ? new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))) : new Response(bytes);
+  const run = JSON.parse(await raw.text());
+  if (!(run.n > 0) || !(run.tick > 0) || !Array.isArray(run.frames)) throw new Error('not a swarm run: needs n, tick and frames');
+  return run;
+}
+
+/**
+ * A frame of an exported run (RUN.delta): `pos` is x, y, z a drone and `att` yaw, pitch, roll in
+ * units of RUN.q milliradians, each as the change from the frame before (`prev`, what this
+ * returned for it: {p, a}; Int16 wraps as it was taken). Returns {p, a} and `six`: the
+ * x, y, z, yaw, pitch, roll in the units the player draws from.
+ */
+function swarmUnpack(f, prev, q, dec) {
+  const p = dec(f.pos);
+  const a = dec(f.att);
+  if (prev) for (let i = 0; i < p.length; i++) (p[i] += prev.p[i]), (a[i] += prev.a[i]);
+  const six = new Int16Array(2 * p.length);
+  for (let i = 0; i < p.length / 3; i++) for (let j = 0; j < 3; j++) (six[6 * i + j] = p[3 * i + j]), (six[6 * i + 3 + j] = a[3 * i + j] * q);
+  return { p, a, six };
+}
+
+function swarmPlayer(RUN) {
   const canvas = document.getElementById('c');
   const g = canvas.getContext('2d');
   const $ = (id) => document.getElementById(id);
@@ -58,10 +108,14 @@
     if (!Number.isFinite(l[0])) return null;
     return { mid: [(l[0] + h[0]) / 2, (l[1] + h[1]) / 2, (l[2] + h[2]) / 2], size: Math.max(30, h[0] - l[0], h[1] - l[1], h[2] - l[2]) };
   }
+  let packed = null; // the last exported frame, unpacked
   function addFrame(f) {
     const k = F.length;
     F.push(f);
-    P.push(dec16(f.pos));
+    if (RUN.delta) {
+      packed = swarmUnpack(f, packed, RUN.q, dec16);
+      P.push(packed.six);
+    } else P.push(dec16(f.pos));
     if (f.col) colNow = dec8(f.col);
     C.push(colNow);
     if (f.col && k > 0) lastChange = k;
@@ -161,6 +215,20 @@
   }
 
   let tau = 0; // playback position, in frames
+  // The run's clock (ms, the stream events' axis) at frame k: frame 0 at RUN.t0 (the file's, else its tick number times the tick).
+  const q = new URLSearchParams(location.search);
+  const embed = q.get('embed') === '1';
+  const msOf = (k) => (RUN.t0 ?? (F[0]?.t ?? 1) * RUN.tick) + k * RUN.tick;
+  const clock = swarmClock();
+  let synced = false; // a host's clock message has come: it sets the time from now on
+  const reanchor = () => clock.set({ t: msOf(tau), playing, rate: speed }, performance.now());
+  // A person moved the time: follow it here, and tell the host (not when embedded: its timeline is the host's).
+  function jump(k) {
+    tau = k;
+    following = false;
+    if (synced) reanchor();
+    if (held && !embed) window.parent.postMessage({ type: 'clock-seek', t: msOf(k) }, '*');
+  }
   let playing = true;
   let speed = 1;
   // Drone size: drawn larger than life so a big show's airframes are seen;
@@ -339,7 +407,7 @@
 
     const f = F[k];
     $('name').textContent = f.formation;
-    $('info').textContent = `t ${((f.t * RUN.tick) / 1000).toFixed(1)}s   settled ${Math.round(f.settled * 100)}%   closest ${
+    $('info').textContent = `t ${(msOf(k) / 1000).toFixed(1)}s   settled ${Math.round(f.settled * 100)}%   closest ${
       f.minSep == null ? '-' : `${f.minSep.toFixed(2)} m`
     }   reports ${f.reports}/${n}${$('info').dataset.note ? `   ${$('info').dataset.note}` : ''}`;
     $('seek').value = String(k);
@@ -358,10 +426,7 @@
         b.style.left = `${(k / total) * 100}%`;
         b.style.width = `${(((end < 0 ? F.length : end) - k) / total) * 100}%`;
         b.textContent = f.formation;
-        b.onclick = () => {
-          tau = k;
-          following = false;
-        };
+        b.onclick = () => jump(k);
         bands.appendChild(b);
       }
     });
@@ -369,15 +434,16 @@
   }
   drawBands();
   $('seek').oninput = (e) => {
-    tau = Number(e.target.value);
-    following = false;
+    jump(Number(e.target.value));
   };
   $('play').onclick = () => {
     playing = !playing;
     $('play').textContent = playing ? 'pause' : 'play';
+    if (synced) reanchor();
   };
   $('speed').onchange = (e) => {
     speed = Number(e.target.value);
+    if (synced) reanchor();
   };
   $('size').oninput = (e) => {
     scale = Number(e.target.value);
@@ -476,6 +542,12 @@
     if (!held || e.source !== window.parent) return;
     const d = e.data;
     if (d?.type === 'neuron-select') pick(d.id === null ? -1 : indexOf(d.id), false);
+    else if (d?.type === 'clock' && !RUN.live && clock.set(d, performance.now())) {
+      synced = true;
+      playing = clock.playing();
+      speed = clock.rate();
+      $('play').textContent = playing ? 'pause' : 'play';
+    }
   });
 
   // Drag to orbit, click to pick a drone, wheel to come nearer.
@@ -523,8 +595,8 @@
   };
   addEventListener('keydown', (e) => {
     if (e.key === ' ') $('play').click();
-    if (e.key === 'ArrowRight') tau = Math.min(F.length - 1, Math.floor(tau) + 1);
-    if (e.key === 'ArrowLeft') tau = Math.max(0, Math.floor(tau) - 1);
+    if (e.key === 'ArrowRight') jump(Math.min(F.length - 1, Math.floor(tau) + 1));
+    if (e.key === 'ArrowLeft') jump(Math.max(0, Math.floor(tau) - 1));
   });
 
   function resize() {
@@ -536,7 +608,10 @@
   resize();
 
   // A link can open at a moment and a view: #t=<seconds>&view=<audience|side|top|orbit>&size=<n>&paused
+  // (and ?view=camera|orbit etc., ?embed=1: no timeline or buttons, the host's are used)
   const want = new URLSearchParams(location.hash.slice(1));
+  for (const [key, v] of q) if (!want.has(key)) want.set(key, v);
+  if (embed) for (const id of ['bar', 'direct']) $(id).style.display = 'none';
   if (want.has('t') && !RUN.live) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000) / RUN.tick));
   {
     // Open already framed on that moment's formation.
@@ -560,7 +635,11 @@
     // A frame's time can come before the one the page started with.
     const dt = Math.max(0, Math.min(0.25, (now - then) / 1000));
     then = now;
-    if (playing && F.length) {
+    if (synced) {
+      // Following the host: its anchor, run on at its rate (no wrap at the end: the host seeks).
+      playing = clock.playing();
+      tau = Math.max(0, Math.min(F.length - 1, ((clock.at(now) - msOf(0)) / RUN.tick)));
+    } else if (playing && F.length) {
       tau += (dt * 1000 * speed) / RUN.tick;
       // Live, the newest frame is the edge: wait there, a frame behind, for the next.
       const edge = Math.max(0, F.length - 2);
@@ -581,4 +660,14 @@
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
-})();
+}
+
+if (typeof document !== 'undefined') {
+  const url = new URLSearchParams(location.search).get('frames') || 'frames.json.gz';
+  if (typeof RUN !== 'undefined') swarmPlayer(RUN);
+  else
+    swarmLoad(url).then(swarmPlayer, (e) => {
+      document.getElementById('name').textContent = 'the run did not load';
+      document.getElementById('info').textContent = String(e.message ?? e);
+    });
+}
