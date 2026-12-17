@@ -98,6 +98,17 @@ test('colony: ants forage without a scheduler, and the eager ones do more of it'
   assert.ok(r.groundWrites >= 10, `only ${r.groundWrites} ground writes`);
   assert.ok(r.drops.some((d) => d.id.startsWith('drop-')), 'no drop in the schedule');
   assert.ok('wasted' in r && Array.isArray(r.empties), 'the dry report is missing');
+  // The ants are one counted entry on one server, with group links and no ant-to-ant link (SPEC 2.11).
+  const net = JSON.parse(fs.readFileSync(r.files.network, 'utf8'));
+  const a = net.neurons.find((n) => n.id === 'a');
+  assert.equal(a.count, 12);
+  assert.ok(a.http.includes('{i}'));
+  assert.ok(net.links.filter((l) => l.from === 'a' || l.to === 'a').every((l) => l.group === true));
+  assert.ok(!net.links.some((l) => l.from === 'a' && l.to === 'a'));
+  // The trips come from the stream: each ant set out, got there in the middle, and came home with or without a crumb.
+  assert.ok(r.trips.length >= r.deliveries.length, `${r.trips.length} trips for ${r.deliveries.length} deliveries`);
+  assert.ok(r.trips.every(([ant, food, leave, at, home]) => ant < 12 && food < 7 && leave < at && at < home), 'a trip out of order');
+  assert.ok(r.trips.some((t) => t[5] === 1) && r.trips.every((t) => t[5] === 0 || t[5] === 1));
 });
 
 test('feed: a scored feed shows each agent k + 1 posts in n, wastes less work, and identical agents specialise', async () => {
