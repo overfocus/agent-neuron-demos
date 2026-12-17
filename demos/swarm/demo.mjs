@@ -280,7 +280,7 @@ label{opacity:.8}
 @media (pointer:coarse){button,select{min-height:40px;min-width:40px}#seek{height:40px}}
 /* a narrow frame (a phone, or the site's 280 to 350 px player): one row, the views behind a toggle */
 @media (max-width:560px),(max-height:480px) and (pointer:coarse){
-#hud{left:10px;top:8px;right:10px}
+#hud{left:10px;top:8px;right:76px}
 #name{font-size:18px}
 #info{font-size:11px}
 #info span{margin-right:.8em}
