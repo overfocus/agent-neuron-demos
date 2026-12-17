@@ -623,6 +623,9 @@ function swarmPlayer(RUN) {
       $('play').textContent = playing ? 'pause' : 'play';
     }
   });
+  // Listening now (the run's frames are in): the page that holds the player may have spoken while
+  // they loaded, so it is asked to say again where the clock is, what is picked and what is followed.
+  if (held) window.parent.postMessage({ type: 'ready' }, '*');
 
   // Drag to orbit, pinch or wheel to come nearer, tap to pick a drone. Any of them takes the camera
   // from the camera drone and from the chase.
