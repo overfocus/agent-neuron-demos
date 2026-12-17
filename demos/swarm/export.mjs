@@ -158,7 +158,9 @@ const med = (a) => [...a].sort((x, y) => x - y)[Math.floor((a.length - 1) / 2)];
  * The span is the windows that had traffic. The median is of the windows' medians, the max the most.
  */
 export function tallyFacts(file) {
-  const rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const rows = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
+    // Only the tally's own lines: v0.17.0 also writes {type: 'idle', t} when every trace has finished.
+    .filter((r) => r.type === 'tally');
   const d = rows.filter((r) => r.neuron === 'd' && r.ms);
   const world = rows.filter((r) => r.neuron === 'world');
   const every = rows[0]?.every;
