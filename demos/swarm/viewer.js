@@ -587,9 +587,13 @@ function swarmPlayer(RUN) {
     Object.assign(cam, { chase: true, drone: false, spin: false });
   }
   /** Leave the chase camera; `back`: return to the camera it left (false: a view or a drag is taking over). */
-  function endChase(back = true) {
+  // `tell`: a chase ended here (a drag, Escape, the follow button) is told to the
+  // page that holds the player, so its own "follow" ends too; one the page ended is not echoed.
+  function endChase(back = true, tell = true) {
+    const was = cam.chase;
     if (cam.chase && back && before) Object.assign(cam, before);
     cam.chase = false;
+    if (was && tell && held) window.parent.postMessage({ type: 'follow', id: null }, '*');
     before = null;
     if ($('chase')) $('chase').textContent = '';
   }
@@ -606,7 +610,7 @@ function swarmPlayer(RUN) {
     else if (d?.type === 'follow') {
       // {type: 'follow', id}: pick that drone and chase it; null (or an id that is no drone) goes back to the camera before.
       const i = d.id === null ? -1 : indexOf(d.id);
-      if (i < 0) endChase();
+      if (i < 0) endChase(true, false);
       else {
         pick(i, false);
         startChase();

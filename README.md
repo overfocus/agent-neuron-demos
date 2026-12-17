@@ -112,6 +112,8 @@ files of a run work as before. Held in a page (an iframe), it speaks postMessage
   window. A pick that is cleared (`neuron-select` with `null`), a drag, the wheel or a pinch, a
   view button or Escape also end it. The player's own controls (not `embed=1`) have a "follow"
   button, shown while a drone is picked, and a label names the drone and its formation.
+- player to host `{type: 'follow', id: null}` when a chase ends in the player itself (a drag,
+  Escape, its button), so the host's follow ends too; a chase the host ended is not echoed.
 
 `hint.json` (`vizHint`) also says how a viz should name and follow agents here:
 `follow: 'agent', noun: 'drone'`.
