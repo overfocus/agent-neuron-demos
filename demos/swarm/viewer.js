@@ -34,11 +34,33 @@ function swarmClock() {
   };
 }
 
-/** A run from a URL: JSON, or gzipped JSON whether or not the server already decoded it (gzip's first two bytes tell). */
-async function swarmLoad(url) {
+/** What the loading pane says: a percent when the total is known, else the KB received. */
+function swarmProgress(received, total) {
+  if (total > 0) return `Loading the show\u2026 ${Math.min(100, Math.floor((received / total) * 100))}%`;
+  return `Loading the show\u2026 ${Math.round(received / 1024)} KB`;
+}
+
+/** A run from a URL: JSON, or gzipped JSON whether or not the server already decoded it (gzip's first two bytes tell). `onProgress(received, total)` runs as bytes arrive; total is 0 when the length is unknown. */
+async function swarmLoad(url, onProgress) {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`${url}: ${r.status}`);
-  return swarmParse(new Uint8Array(await r.arrayBuffer()));
+  const total = Number(r.headers.get('content-length')) || 0; // shortcut: a server that decodes gzip itself sends the encoded length, so the percent may pass 100 (capped); upgrade if one does
+  const chunks = [];
+  let got = 0;
+  if (r.body && onProgress) {
+    const rd = r.body.getReader();
+    for (;;) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      onProgress(got, total);
+    }
+  } else chunks.push(new Uint8Array(await r.arrayBuffer()));
+  const bytes = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0));
+  let at = 0;
+  for (const c of chunks) { bytes.set(c, at); at += c.length; }
+  return swarmParse(bytes);
 }
 async function swarmParse(bytes) {
   const gz = bytes[0] === 0x1f && bytes[1] === 0x8b;
@@ -777,9 +799,22 @@ function swarmPlayer(RUN) {
 if (typeof document !== 'undefined') {
   const url = new URLSearchParams(location.search).get('frames') || 'frames.json.gz';
   if (typeof RUN !== 'undefined') swarmPlayer(RUN);
-  else
-    swarmLoad(url).then(swarmPlayer, (e) => {
-      document.getElementById('name').textContent = 'the run did not load';
-      document.getElementById('info').textContent = String(e.message ?? e);
-    });
+  else {
+    // A dark pane over the canvas (embed=1 too, which hides only the bar) until the frames are in.
+    const pane = document.createElement('div');
+    pane.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:#05070d;color:#fff;font:600 18px system-ui,sans-serif;z-index:5';
+    pane.textContent = swarmProgress(0, 0);
+    document.body.appendChild(pane);
+    swarmLoad(url, (got, total) => (pane.textContent = swarmProgress(got, total))).then(
+      (run) => {
+        pane.remove();
+        swarmPlayer(run);
+      },
+      (e) => {
+        pane.textContent = 'The show did not load: ' + String(e.message ?? e);
+        document.getElementById('name').textContent = 'the run did not load';
+        document.getElementById('info').textContent = String(e.message ?? e);
+      },
+    );
+  }
 }

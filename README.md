@@ -93,7 +93,10 @@ reports total and late, world calls, and from the tally the `d` lines' calls a s
 
 The player takes its run from a URL: `player.html?frames=<url>` (JSON or
 `.json.gz`; default `./frames.json.gz`), and `view=camera|orbit|audience|side|top`,
-`embed=1` (no timeline or buttons; the canvas and picking stay). Inline `player.html`
+`embed=1` (no timeline or buttons; the canvas and picking stay).
+While the frames download, a dark pane says "Loading the show… NN%" (bytes read from the response stream
+against its `content-length`; the KB received when the length is unknown; a short error if it fails), in
+`embed=1` too. Nothing plays until the whole file is in. Inline `player.html`
 files of a run work as before. Held in a page (an iframe), it speaks postMessage
 (`'*'`, like `neuron-select`):
 
