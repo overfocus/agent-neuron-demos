@@ -1,0 +1,32 @@
+{
+  "$comment": "Invented customers and transactions for a bank's transaction monitoring. Customer ids, businesses and counterparties are made up; no real people or companies. The sanctions 'list score' is an invented fuzzy-match score.",
+  "customers": {
+    "cust-1040": {"business": "a bakery", "monthlyOut": 18000},
+    "cust-2231": {"business": "a freight forwarder", "monthlyOut": 240000},
+    "cust-3302": {"business": "a used-car dealer", "monthlyOut": 60000},
+    "cust-4418": {"business": "a payroll bureau", "monthlyOut": 410000},
+    "cust-5120": {"business": "an import-export trader", "monthlyOut": 90000}
+  },
+  "transactions": {
+    "T-01": {"customer": "cust-1040", "kind": "card deposits", "amount": 3200, "count": 41},
+    "T-02": {"customer": "cust-2231", "kind": "wire out", "amount": 58000, "to": {"name": "Northgate Logistics", "country": "high-risk", "new": true}},
+    "T-03": {"customer": "cust-3302", "kind": "cash deposits", "amount": 85500, "count": 9, "eachUnder": 10000, "days": 3},
+    "T-04": {"customer": "cust-4418", "kind": "wires out", "amount": 2400000, "count": 212, "to": {"name": "212 new payees", "country": "home", "new": true}},
+    "T-05": {"customer": "cust-5120", "kind": "wire out", "amount": 140000, "to": {"name": "Meridian Holdings Ltd", "country": "high-risk", "new": true, "listScore": 0.84}},
+    "T-06": {"customer": "cust-5120", "kind": "wire out", "amount": 160000, "to": {"name": "Meridian Holdings Ltd", "country": "a second high-risk", "new": false, "listScore": 0.84}},
+    "T-03b": {"customer": "cust-3302", "kind": "wire out", "amount": 80000, "to": {"name": "Calder Trading", "country": "high-risk", "new": true}}
+  },
+  "feed": [
+    {"at": 0, "customer": "cust-1040", "txns": ["T-01"]},
+    {"at": 300, "customer": "cust-2231", "txns": ["T-02"]},
+    {"at": 600, "customer": "cust-3302", "txns": ["T-03", "T-03b"]},
+    {"at": 900, "customer": "cust-4418", "txns": ["T-04"]},
+    {"at": 1200, "customer": "cust-5120", "txns": ["T-05"]},
+    {"at": 5200, "customer": "cust-5120", "txns": ["T-05", "T-06"]}
+  ],
+  "headless": {
+    "cust-3302": {"choose": "file", "why": "nine deposits just under the reporting line in three days: structuring"},
+    "cust-4418": {"choose": "close", "why": "the monthly payroll run: the same pattern for twelve months, payees on file"},
+    "cust-5120": {"choose": "file", "why": "two wires in a week to a near-match on the sanctions list, through two high-risk countries"}
+  }
+}
