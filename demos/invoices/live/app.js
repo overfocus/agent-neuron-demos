@@ -240,6 +240,11 @@ function frame(now) {
       renderDue = now + 120;
     }
   }
+  const on = running();
+  if ($('live').classList.contains('paused') === on) {
+    $('live').classList.toggle('paused', !on);
+    $('liveword').textContent = on ? 'Live' : 'Paused';
+  }
   drawPulses(now);
   requestAnimationFrame(frame);
 }
