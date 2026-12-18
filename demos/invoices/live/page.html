@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<!-- Accounts payable, live: the invoices network on the agent-neuron engine built as WebAssembly, in this page, with
+     the visitor as the controller and the CFO. The session is session.mjs; this page draws it (app.js).
+       ?held=1   a page that holds this one starts and stops it ('play' / 'pause' messages) as it scrolls by -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Accounts payable, live: agent-neuron in your browser</title>
+<style>
+:root{--bg:#07090a;--panel:#0e1210;--line:#1e2822;--ink:#e6ece6;--soft:#98a39a;--green:#39ff00;--cyan:#22d3ee;--pink:#ff5fae;--amber:#ffb020;--red:#ff5c5c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:13px/1.4 system-ui,-apple-system,sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{background:#141a16;border:1px solid #2b3a30;border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--green)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+header{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.live{display:flex;align-items:center;gap:7px;font-weight:700;letter-spacing:.12em;font-size:11px;text-transform:uppercase;color:var(--green)}
+.live i{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green)}
+.live.paused{color:var(--soft)}.live.paused i{background:var(--soft);box-shadow:none}
+header h1{margin:0;font-size:15px;font-weight:650}
+header .what{color:var(--soft);font-size:12px;flex:1;min-width:200px}
+header .clock{font-variant-numeric:tabular-nums;color:var(--soft);font-size:12px}
+main{flex:1;display:grid;grid-template-columns:300px minmax(0,1fr) 330px;min-height:0}
+section{min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--line)}
+section:last-child{border-right:0}
+h2{margin:0;padding:9px 12px 7px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--soft);font-weight:650;display:flex;align-items:center;gap:8px}
+h2 .n{color:var(--ink);letter-spacing:0}
+.scroll{overflow:auto;min-height:0;flex:1;padding:0 10px 10px}
+svg text{font:10.5px system-ui,sans-serif;fill:var(--soft)}
+#graph{width:100%;height:auto;display:block;padding:0 6px}
+.compose{border-top:1px solid var(--line);padding:9px 12px 12px;display:grid;gap:7px}
+.compose .row{display:flex;gap:6px;align-items:center}
+.compose select,.compose input[type=number]{background:#101512;border:1px solid #2b3a30;border-radius:6px;padding:5px 6px;min-width:0}
+.compose select{flex:1}.compose input[type=number]{width:92px}
+.compose label{color:var(--soft);font-size:12px;display:flex;gap:5px;align-items:center}
+.compose .send{background:var(--green);color:#041000;border-color:var(--green);font-weight:650}
+.inv{border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:8px 10px;margin-top:7px}
+.inv.fresh{animation:fresh 1.2s ease-out}
+@keyframes fresh{from{border-color:var(--green);box-shadow:0 0 0 2px rgba(57,255,0,.25)}}
+.inv .top{display:flex;gap:8px;align-items:baseline}
+.inv .id{font-weight:650;font-variant-numeric:tabular-nums}
+.inv .vendor{color:var(--soft);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.inv .amt{font-variant-numeric:tabular-nums;font-weight:600}
+.chip{display:inline-block;font-size:11px;font-weight:650;padding:1px 7px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.s-matching,.s-routing{color:var(--cyan)}.s-waiting{color:var(--pink)}.s-paying{color:var(--amber)}.s-paid{color:var(--green)}
+.s-held,.s-denied,.s-duplicate,.s-timed{color:#c9b3ff}.s-unknown{color:var(--red)}
+.inv .flag{color:var(--amber);font-size:12px;margin-top:4px}
+.inv .result{color:var(--soft);font-size:12px;margin-top:4px}
+.inv .acts{margin-top:6px;display:flex;gap:6px;flex-wrap:wrap}
+.inv .acts button{font-size:12px;padding:3px 8px}
+.lookup{color:var(--ink);font-size:12px;margin-top:5px;border-left:2px solid var(--red);padding-left:7px}
+.who{display:flex;gap:6px;padding:0 12px 8px}
+.who button{flex:1;text-align:left;line-height:1.25;padding:6px 9px}
+.who button small{display:block;color:var(--soft);font-size:11px}
+.who button[aria-pressed=true]{border-color:var(--pink);background:#2a1222}
+.item{border:1px solid #3a2232;background:#140c11;border-radius:8px;padding:9px 10px;margin-top:8px}
+.item .for{font-size:11px;color:var(--pink);font-weight:650;letter-spacing:.04em}
+.item .t{font-weight:650;margin:2px 0 4px}
+.item ul{margin:0;padding-left:16px;color:var(--soft);font-size:12px}
+.item li.f{color:var(--amber)}
+.item input{width:100%;margin-top:7px;background:#0e0a0c;border:1px solid #3a2232;border-radius:6px;padding:5px 7px;font-size:12px}
+.item .opts{display:flex;gap:6px;margin-top:7px}
+.item .opts button{flex:1}
+.item .opts button.yes{border-color:var(--green)}
+.item .no{margin-top:7px;color:var(--red);font-size:12px;font-family:ui-monospace,monospace}
+.empty{color:var(--soft);font-size:12px;padding:8px 2px}
+.try{color:var(--soft);font-size:12px;margin:2px 0 4px;padding-left:16px}
+.try li{margin:2px 0}
+footer{border-top:1px solid var(--line);display:flex;gap:14px;align-items:center;padding:6px 12px;font:11.5px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--soft);white-space:nowrap;overflow:hidden}
+footer b{color:var(--ink);font-weight:600}
+#trace{flex:1;overflow:hidden;text-overflow:ellipsis}
+#trace .e{margin-right:16px}
+#trace .e.u{color:var(--red)}
+.err{padding:20px;color:var(--red)}
+/* narrower: the graph above the invoices */
+@media (max-width:1100px){main{grid-template-columns:minmax(0,1fr) 320px}#left{display:none}#mid .compose{display:grid}}
+@media (min-width:1101px){#mid .compose{display:none}}
+/* a phone: one column, the page scrolls */
+@media (max-width:700px){body{overflow:auto;height:auto}main{display:flex;flex-direction:column}#left{order:1}#right{order:2}#mid{order:3}#graph{max-height:250px}section{border-right:0;border-bottom:1px solid var(--line)}.scroll{overflow:visible}#left{display:block}#left .compose{display:none}footer{position:sticky;bottom:0;background:var(--bg)}}
+</style></head>
+<body>
+<header>
+  <span class="live" id="live"><i></i><span id="liveword">Live</span></span>
+  <h1>Accounts payable, live</h1>
+  <span class="what">The agent-neuron engine is running in this page, built as WebAssembly. Every box in the graph is a neuron; you are the people.</span>
+  <span class="clock" id="clock">0.0 s</span>
+  <button id="restart" type="button">Restart</button>
+</header>
+<main>
+  <section id="left">
+    <h2>The network</h2>
+    <div class="scroll" style="padding:0"><svg id="graph" viewBox="0 0 300 410" role="img" aria-label="The invoices network: invoices to match, to auto, ask and ask-dual, to the controller and CFO, to dual and pay"></svg></div>
+    <div class="compose" data-compose></div>
+  </section>
+  <section id="mid">
+    <h2>Invoices <span class="n" id="count"></span></h2>
+    <div class="scroll" id="invoices"></div>
+    <div class="compose" data-compose></div>
+  </section>
+  <section id="right">
+    <h2>The desk <span class="n" id="open"></span></h2>
+    <div class="who" role="group" aria-label="Answer as">
+      <button type="button" data-who="ada" aria-pressed="true">Ada<small>controller</small></button>
+      <button type="button" data-who="lin" aria-pressed="false">Lin<small>CFO</small></button>
+    </div>
+    <div class="scroll" id="desk"></div>
+  </section>
+</main>
+<footer><span>engine <b id="ev">0</b> events</span><span>moved, per the bank <b id="paid">0</b></span><span id="trace"></span></footer>
+<script type="module" src="app.js"></script>
+</body></html>
