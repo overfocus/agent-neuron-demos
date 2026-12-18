@@ -11,18 +11,18 @@ const wasm = fs.readFileSync(new URL('../demos/fly/engine/neuron.wasm', import.m
 const TICK = 200;
 
 /** n drones fly `show` ([name, seconds] each, picked as a visitor would), on the page host. */
-async function fly(n, show, deliver = 'each') {
-  const s = sky({ drones: n, tick: TICK, deliver, pad: SHAPES.pad(n, 4) });
+async function fly(n, show, deliver = 'each', { tick = TICK, limits } = {}) {
+  const s = sky({ drones: n, tick, deliver, pad: SHAPES.pad(n, 4), limits });
   const page = await openPage(wasm, s.network, s.programs);
   const errors = [];
   const ticks = [];
   let t = 0;
   for (const [name, seconds] of show) {
     page.inject({ source: 'control', payload: { formation: name, shape: name, slots: name === 'land' ? shape('pad', n, 4) : shape(name, n, 4) } });
-    for (let k = 0; k < (seconds * 1000) / TICK; k++) {
+    for (let k = 0; k < (seconds * 1000) / tick; k++) {
       t += 1;
-      page.inject({ source: 'control', payload: { t, dt: TICK / 1000 } });
-      page.advance(t * TICK);
+      page.inject({ source: 'control', payload: { t, dt: tick / 1000 } });
+      page.advance(t * tick);
       for (const e of page.events()) if (e.type === 'error' || e.type === 'harness') errors.push(e);
       ticks.push({ reports: s.state.reports, minSep: s.state.minSep });
     }
@@ -52,4 +52,16 @@ test('fly: the whole sky to every drone flies the same show (the recorded swarm\
   assert.equal(all.settled, 1);
   // Neighbours within reach are all a drone reads of the others, so both ways fly the same.
   for (let i = 0; i < 3 * 30; i++) assert.ok(Math.abs(each.state.pos[i] - all.state.pos[i]) < 0.15, `drone coordinate ${i}`);
+});
+
+test('fly, as the page flies it (a tick of 400 ms, twice the speed): every flight in half the time, as far apart, and down', async () => {
+  const slow = await fly(120, [['sphere', 30]], 'each', { tick: 400 });
+  const r = await fly(120, [['sphere', 14], ['text=HELLO', 14], ['wave', 10], ['land', 16]], 'each', { tick: 400, limits: { vmax: 20, vz: 10, acc: 24 } });
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.ticks.slice(1).every((k) => k.reports === 120));
+  assert.equal(r.settled, 1, 'every drone back on its pad slot');
+  assert.ok(r.ticks.every((k) => k.minSep === null || k.minSep >= 1.5), `closest ${Math.min(...r.ticks.map((k) => k.minSep ?? 9))}`);
+  // The same flight, the sphere from the pad: about half the time at twice the speed.
+  const fast = await fly(120, [['sphere', 14]], 'each', { tick: 400, limits: { vmax: 20, vz: 10, acc: 24 } });
+  assert.ok(fast.state.transit <= 0.55 * slow.state.transit, `${fast.state.transit} s against ${slow.state.transit} s`);
 });

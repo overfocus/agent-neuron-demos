@@ -14,7 +14,7 @@
 // Either way a drone flies the swarm's own program (../swarm/neurons/flight.mjs), unchanged.
 //
 // No camera drone: the player flies its own camera. Nothing is written to a file.
-import { step, SEP } from '../swarm/neurons/flight.mjs';
+import { LIMITS, step, SEP } from '../swarm/neurons/flight.mjs';
 import { assign, transit as transitOf } from '../swarm/plan.mjs';
 
 /** Neighbours within this many metres are in a drone's item (twice the distance a drone pushes away at). */
@@ -59,7 +59,7 @@ export function network({ drones, tick, deliver = 'each' }) {
  * The sky: the programs the engine asks (`programs`), and what the page reads to draw (`state`). `pad` is the swarm's
  * pad (shapes.mjs SHAPES.pad), the drones' start.
  */
-export function sky({ drones: n, tick, deliver = 'each', pad }) {
+export function sky({ drones: n, tick, deliver = 'each', pad, limits = LIMITS }) {
   const dt = tick / 1000;
   const pos = new Float32Array(3 * n);
   const att = new Float32Array(3 * n);
@@ -95,6 +95,7 @@ export function sky({ drones: n, tick, deliver = 'each', pad }) {
     state.transit = transitOf(
       at,
       slots.map((s) => s.p),
+      limits,
     );
     slots.forEach((s, i) => place(i, s));
     state.colors += 1;
@@ -190,9 +191,9 @@ export function sky({ drones: n, tick, deliver = 'each', pad }) {
     const me = memory[i];
     if (deliver === 'all') {
       if (cached.t !== v.t) cached = { t: v.t, pos: v.pos, tgt: v.tgt, from: v.from };
-      return step(i, v, cached.pos, cached.tgt, me, cached.from);
+      return step(i, v, cached.pos, cached.tgt, me, cached.from, limits);
     }
-    return step(0, v, [...v.me, ...v.near], v.to, me, v.from);
+    return step(0, v, [...v.me, ...v.near], v.to, me, v.from, limits);
   }
 
   const programs = {
