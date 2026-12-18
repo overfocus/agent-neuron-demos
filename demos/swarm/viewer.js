@@ -1,5 +1,7 @@
 // The drone swarm, drawn in 3D: a run's frames, played back with an orbit
-// camera. Plain canvas, no libraries. The page that holds it (player.html,
+// camera. No libraries: the drones by WebGL2 (swarmGL: every drone in one
+// draw call a kind, so thousands stay smooth), on a 2D canvas when there is
+// no WebGL2 or with ?gl=0. The page that holds it (player.html,
 // written by demo.mjs) sets `RUN` before this script:
 //   RUN = { n, tick, frames: [{ t, formation, settled, minSep, reports, pos, col?, cam? }] }
 // A page that flies the swarm itself (demos/fly) gives, with `live`: `feed(add)`, which calls add(frame) for each
@@ -113,6 +115,268 @@ function swarmChase([x, y, z], yaw, scale = 1) {
 /** An angle eased toward `to` by the short way round: the share `dt * rate` of the gap (at most all of it). */
 function swarmEase(cur, to, dt, rate = 4) {
   return cur + Math.atan2(Math.sin(to - cur), Math.cos(to - cur)) * Math.min(1, dt * rate);
+}
+
+/**
+ * The drones drawn by the graphics card (WebGL2): the sky, the ground's grid, every light's glow, every airframe's
+ * rotor discs, arms and nose, each kind in one draw call for all the drones (instanced), so the cost hardly grows
+ * with them. The shaders do what the 2D drawing does a drone at a time (turn, project; the 2D canvas draws the
+ * same when there is no WebGL2, or with ?gl=0). The 2D canvas above it draws the rest (the picked drone's ring, the
+ * camera drone). Returns null when the browser has no WebGL2.
+ *   render({W, H, eye, r, u, fw, focal, scale, n, inst, ground})  inst: Float32Array, 9 a drone (x, y, z, yaw,
+ *   pitch, roll, r, g, b; colours 0 to 1), ground: Float32Array, 3 a point, two a line
+ */
+function swarmGL(cv, shape) {
+  const gl = cv.getContext('webgl2', { alpha: false, antialias: true, premultipliedAlpha: false });
+  if (!gl) return null;
+  // The world to the clip space: the 2D project()'s camera (eye, right, up, forward, focal in canvas pixels), with
+  // a near plane at 1 m as there (a point nearer is not drawn).
+  const CAMERA = `
+uniform vec3 uEye, uR, uU, uF;
+uniform float uFocal, uScale;
+uniform vec2 uView;
+vec4 clipOf(vec3 w) {
+  vec3 d = w - uEye;
+  float z = dot(d, uF);
+  const float N = 1.0, FAR = 100000.0;
+  return vec4(dot(d, uR) * uFocal / (0.5 * uView.x), dot(d, uU) * uFocal / (0.5 * uView.y), z * (FAR + N) / (FAR - N) - 2.0 * FAR * N / (FAR - N), z);
+}
+// A body point to the world: yaw, then pitch (nose up), then roll (right wing down), as turn() in the 2D drawing.
+vec3 turn(vec3 b, vec3 a) {
+  float c = cos(a.z), s = sin(a.z);
+  b = vec3(b.x, b.y * c - b.z * s, b.y * s + b.z * c);
+  c = cos(-a.y); s = sin(-a.y);
+  b = vec3(b.x * c + b.z * s, b.y, -b.x * s + b.z * c);
+  c = cos(a.x); s = sin(a.x);
+  return vec3(b.x * c - b.y * s, b.x * s + b.y * c, b.z);
+}
+const vec4 AWAY = vec4(2.0, 2.0, 2.0, 1.0); // outside the view: a vertex not drawn
+`;
+  const ARM = shape.ARM;
+  function program(vs, fs) {
+    const p = gl.createProgram();
+    for (const [type, src] of [
+      [gl.VERTEX_SHADER, vs],
+      [gl.FRAGMENT_SHADER, fs],
+    ]) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, `#version 300 es\nprecision highp float;\n${src}`);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    const u = {};
+    for (let k = 0; k < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); k++) {
+      const name = gl.getActiveUniform(p, k).name;
+      u[name] = gl.getUniformLocation(p, name);
+    }
+    return { p, u, a: (name) => gl.getAttribLocation(p, name) };
+  }
+  // The sky: a triangle over the whole view, darker at the top.
+  const sky = program(
+    `out float vY; void main() { vec2 c = vec2(float((gl_VertexID & 1) << 2) - 1.0, float((gl_VertexID & 2) << 1) - 1.0); vY = c.y; gl_Position = vec4(c, 0.0, 1.0); }`,
+    `in float vY; out vec4 o; void main() { o = vec4(mix(vec3(16, 23, 38), vec3(5, 7, 13), (vY + 1.0) * 0.5) / 255.0, 1.0); }`,
+  );
+  const ground = program(`${CAMERA} in vec3 aP; void main() { gl_Position = clipOf(aP); }`, `out vec4 o; void main() { o = vec4(120.0, 150.0, 200.0, 0.13 * 255.0) / 255.0; }`);
+  // A light: a square about the drone, as wide as the 2D glow (at least 2.5 pixels), shaded as its gradient.
+  const glow = program(
+    `${CAMERA}
+in vec2 aCorner; in vec3 aPos; in vec3 aCol; out vec2 vC; out vec3 vCol;
+void main() {
+  vec4 c = clipOf(aPos);
+  vC = aCorner; vCol = aCol;
+  if (c.w < 1.0 || aCol.r + aCol.g + aCol.b == 0.0) { gl_Position = AWAY; return; }
+  float r = max(2.5, uFocal / c.w * uScale * 1.1);
+  gl_Position = c + vec4(aCorner * r / (0.5 * uView) * c.w, 0.0, 0.0);
+}`,
+    `in vec2 vC; in vec3 vCol; out vec4 o;
+void main() {
+  float t = length(vC);
+  float a = t < 0.35 ? mix(0.95, 0.35, t / 0.35) : mix(0.35, 0.0, min(1.0, (t - 0.35) / 0.65));
+  o = vec4(vCol, a);
+}`,
+  );
+  // Near enough to see (the 2D drawing's rule: an arm at least 3 pixels long): the airframe.
+  const NEAR = `bool small(vec4 c) { return c.w < 1.0 || uFocal / c.w * uScale * ${ARM.toFixed(3)} < 3.0; }`;
+  // The rotor discs: triangles about each arm's tip, filled faintly.
+  const fill = program(
+    `${CAMERA} ${NEAR}
+in vec3 aB; in vec3 aPos; in vec3 aAng;
+void main() {
+  if (small(clipOf(aPos))) { gl_Position = AWAY; return; }
+  gl_Position = clipOf(aPos + turn(aB * uScale, aAng));
+}`,
+    `out vec4 o; void main() { o = vec4(150.0 / 255.0, 170.0 / 255.0, 200.0 / 255.0, 0.18); }`,
+  );
+  // The strokes (arms, the discs' rims, the nose): each a segment from aA to aB in the body, widened on the screen
+  // (lines in WebGL are a pixel wide): a quad of 6 vertices, aEnd which end, aSide which side. aKind 0: an arm,
+  // 1: the nose (the light's colour, wider), 2: a rim's edge (lengthened half its width at both ends, so the
+  // edges meet as the 2D path's joins).
+  const stroke = program(
+    `${CAMERA} ${NEAR}
+in vec3 aA, aB; in float aEnd, aSide, aKind; in vec3 aPos, aAng, aCol; out vec4 vCol;
+void main() {
+  vec4 c = clipOf(aPos);
+  if (small(c)) { gl_Position = AWAY; return; }
+  vec4 ca = clipOf(aPos + turn(aA * uScale, aAng));
+  vec4 cb = clipOf(aPos + turn(aB * uScale, aAng));
+  if (ca.w < 1.0 || cb.w < 1.0) { gl_Position = AWAY; return; }
+  vec2 hv = 0.5 * uView;
+  vec2 sa = ca.xy / ca.w * hv, sb = cb.xy / cb.w * hv;
+  vec2 d = sb - sa;
+  float l = length(d);
+  vec2 dir = l > 0.0 ? d / l : vec2(1.0, 0.0);
+  float px = uFocal / c.w * uScale;
+  float w = aKind == 1.0 ? max(1.5, px * 0.1) : max(1.0, px * 0.06);
+  vec4 e = aEnd < 0.5 ? ca : cb;
+  vec2 s = (aEnd < 0.5 ? sa : sb) + vec2(-dir.y, dir.x) * aSide * w * 0.5;
+  if (aKind == 2.0) s += dir * (aEnd < 0.5 ? -0.5 : 0.5) * w;
+  gl_Position = vec4(s / hv * e.w, e.z, e.w);
+  bool dark = aCol.r + aCol.g + aCol.b == 0.0;
+  vCol = aKind == 1.0 ? (dark ? vec4(220.0 / 255.0, 220.0 / 255.0, 220.0 / 255.0, 0.8) : vec4(aCol, 1.0)) : vec4(205.0 / 255.0, 215.0 / 255.0, 235.0 / 255.0, 0.9);
+}`,
+    `in vec4 vCol; out vec4 o; void main() { o = vCol; }`,
+  );
+
+  // The airframe's geometry, in the body (metres, before the size slider): as the 2D drawing's.
+  const fills = [];
+  const segs = [];
+  for (const [ax, ay] of shape.ARMS) {
+    segs.push([0, 0, 0.05, ax, ay, 0.05, 0]);
+    const rim = shape.ROTOR_PTS.map(([rx, ry]) => [ax + rx, ay + ry, 0.08]);
+    rim.forEach((p, k) => {
+      const q = rim[(k + 1) % rim.length];
+      fills.push(ax, ay, 0.08, ...p, ...q);
+      segs.push([...p, ...q, 2]);
+    });
+  }
+  segs.push([0, 0, 0.05, ARM * 1.3, 0, 0.05, 1]);
+  const strokeVerts = [];
+  for (const [x0, y0, z0, x1, y1, z1, kind] of segs)
+    for (const [end, side] of [
+      [0, -1],
+      [0, 1],
+      [1, -1],
+      [1, -1],
+      [0, 1],
+      [1, 1],
+    ])
+      strokeVerts.push(x0, y0, z0, x1, y1, z1, end, side, kind);
+
+  const buffer = (data, usage = gl.STATIC_DRAW) => {
+    const b = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, b);
+    gl.bufferData(gl.ARRAY_BUFFER, data, usage);
+    return b;
+  };
+  const instBuf = gl.createBuffer();
+  const groundBuf = gl.createBuffer();
+  const cornerBuf = buffer(new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]));
+  const fillBuf = buffer(new Float32Array(fills));
+  const strokeBuf = buffer(new Float32Array(strokeVerts));
+  /** Point attribute `name` of `prog` at `buf`: `size` floats from `offset` in a vertex of `stride` floats; per drone if `inst`. */
+  function attr(prog, name, buf, size, stride, offset, inst = false) {
+    const at = prog.a(name);
+    if (at < 0) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, size, gl.FLOAT, false, stride * 4, offset * 4);
+    gl.vertexAttribDivisor(at, inst ? 1 : 0);
+  }
+  const vao = (prog, setup) => {
+    const v = gl.createVertexArray();
+    gl.bindVertexArray(v);
+    setup(prog);
+    gl.bindVertexArray(null);
+    return v;
+  };
+  const drone = (p) => {
+    attr(p, 'aPos', instBuf, 3, 9, 0, true);
+    attr(p, 'aAng', instBuf, 3, 9, 3, true);
+    attr(p, 'aCol', instBuf, 3, 9, 6, true);
+  };
+  const vaos = {
+    sky: vao(sky, () => {}),
+    ground: vao(ground, (p) => attr(p, 'aP', groundBuf, 3, 3, 0)),
+    glow: vao(glow, (p) => {
+      attr(p, 'aCorner', cornerBuf, 2, 2, 0);
+      drone(p);
+    }),
+    fill: vao(fill, (p) => {
+      attr(p, 'aB', fillBuf, 3, 3, 0);
+      drone(p);
+    }),
+    stroke: vao(stroke, (p) => {
+      attr(p, 'aA', strokeBuf, 3, 9, 0);
+      attr(p, 'aB', strokeBuf, 3, 9, 3);
+      attr(p, 'aEnd', strokeBuf, 1, 9, 6);
+      attr(p, 'aSide', strokeBuf, 1, 9, 7);
+      attr(p, 'aKind', strokeBuf, 1, 9, 8);
+      drone(p);
+    }),
+  };
+  let instCap = 0;
+  function use(prog, s) {
+    gl.useProgram(prog.p);
+    const u = prog.u;
+    if (u.uEye) {
+      gl.uniform3fv(u.uEye, s.eye);
+      gl.uniform3fv(u.uR, s.r);
+      gl.uniform3fv(u.uU, s.u);
+      gl.uniform3fv(u.uF, s.fw);
+      gl.uniform1f(u.uFocal, s.focal);
+      gl.uniform2f(u.uView, s.W, s.H);
+    }
+    if (u.uScale) gl.uniform1f(u.uScale, s.scale);
+  }
+  let lost = false;
+  cv.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    lost = true;
+  });
+  return {
+    get lost() {
+      return lost || gl.isContextLost();
+    },
+    render(s) {
+      gl.viewport(0, 0, s.W, s.H);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.BLEND);
+      use(sky, s);
+      gl.bindVertexArray(vaos.sky);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.bindBuffer(gl.ARRAY_BUFFER, groundBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, s.ground, gl.DYNAMIC_DRAW);
+      use(ground, s);
+      gl.bindVertexArray(vaos.ground);
+      gl.drawArrays(gl.LINES, 0, s.ground.length / 3);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+      if (s.inst.length > instCap) {
+        instCap = s.inst.length;
+        gl.bufferData(gl.ARRAY_BUFFER, instCap * 4, gl.DYNAMIC_DRAW);
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, 0, s.inst);
+      // The lights, added (as the 2D drawing's 'lighter'), then the airframes over them.
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE);
+      use(glow, s);
+      gl.bindVertexArray(vaos.glow);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, s.n);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      use(fill, s);
+      gl.bindVertexArray(vaos.fill);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, fills.length / 3, s.n);
+      use(stroke, s);
+      gl.bindVertexArray(vaos.stroke);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, strokeVerts.length / 9, s.n);
+      gl.bindVertexArray(null);
+    },
+  };
 }
 
 function swarmPlayer(RUN) {
@@ -282,6 +546,23 @@ function swarmPlayer(RUN) {
   // The run's clock (ms, the stream events' axis) at frame k: frame 0 at RUN.t0 (the file's, else its tick number times the tick).
   const q = new URLSearchParams(location.search);
   const embed = q.get('embed') === '1';
+  // The drones drawn by the graphics card (swarmGL), on a canvas under this one, which draws only what is over them
+  // (the picked drone's ring, the camera drone). ?gl=0, or no WebGL2: all of it on this one, in 2D.
+  let glr = null;
+  let glc = null;
+  if (q.get('gl') !== '0') {
+    try {
+      glc = document.createElement('canvas');
+      glc.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
+      glr = swarmGL(glc, { ARM, ARMS, ROTOR_PTS });
+      if (glr) canvas.before(glc);
+    } catch (e) {
+      console.warn('the drones are drawn in 2D: WebGL did not start', e);
+      glr = null;
+    }
+    if (!glr) glc = null;
+  }
+  const inst = new Float32Array(9 * n);
   const msOf = (k) => (RUN.t0 ?? (F[0]?.t ?? 1) * RUN.tick) + k * RUN.tick;
   const clock = swarmClock();
   let synced = false; // a host's clock message has come: it sets the time from now on
@@ -332,22 +613,28 @@ function swarmPlayer(RUN) {
     return [0, 1, 2].map((j) => Math.round(b[3 * i + j] + (c[3 * i + j] - b[3 * i + j]) * w));
   }
 
-  function drawGround() {
+  /** The ground's grid about the formation: its lines, each [from, to]. */
+  function groundLines() {
     const step = size > 300 ? 20 : 10;
     const ext = Math.ceil((size * 0.9) / step) * step;
+    const out = [];
+    for (let v = -ext; v <= ext; v += step) {
+      out.push([
+        [mid[0] + v, mid[1] - ext, 0],
+        [mid[0] + v, mid[1] + ext, 0],
+      ]);
+      out.push([
+        [mid[0] - ext, mid[1] + v, 0],
+        [mid[0] + ext, mid[1] + v, 0],
+      ]);
+    }
+    return out;
+  }
+  function drawGround() {
     g.strokeStyle = 'rgba(120,150,200,0.13)';
     g.lineWidth = 1;
-    for (let v = -ext; v <= ext; v += step) {
-      for (const [a, b] of [
-        [
-          [mid[0] + v, mid[1] - ext, 0],
-          [mid[0] + v, mid[1] + ext, 0],
-        ],
-        [
-          [mid[0] - ext, mid[1] + v, 0],
-          [mid[0] + ext, mid[1] + v, 0],
-        ],
-      ]) {
+    {
+      for (const [a, b] of groundLines()) {
         const p = project(...a);
         const q = project(...b);
         if (!p || !q) continue;
@@ -388,22 +675,45 @@ function swarmPlayer(RUN) {
     if (!F.length) return;
     const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
     const a = Math.min(1, tau - k);
-    const sky = g.createLinearGradient(0, 0, 0, H);
-    sky.addColorStop(0, '#05070d');
-    sky.addColorStop(1, '#101726');
-    g.fillStyle = sky;
-    g.fillRect(0, 0, W, H);
+    if (glr?.lost) {
+      // The graphics card's context is gone (the browser took it back): 2D from now on.
+      glc.remove();
+      glr = glc = null;
+    }
     setCamera(k, a);
-    drawGround();
+    if (glr) g.clearRect(0, 0, W, H);
+    else {
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#05070d');
+      sky.addColorStop(1, '#101726');
+      g.fillStyle = sky;
+      g.fillRect(0, 0, W, H);
+      drawGround();
+    }
 
     const list = [];
     for (let i = 0; i < n; i++) {
       const s = sample(k, a, i);
       const p = project(s[0], s[1], s[2]);
       if (p) list.push({ i, s, p });
+      if (glr) {
+        const col = colourOf(k, i);
+        inst.set(s, 9 * i);
+        inst[9 * i + 6] = col[0] / 255;
+        inst[9 * i + 7] = col[1] / 255;
+        inst[9 * i + 8] = col[2] / 255;
+      }
     }
-    list.sort((u, v) => v.p[2] - u.p[2]);
     shown = list;
+    if (glr) {
+      const ground = new Float32Array(groundLines().flat(2));
+      glr.render({ W, H, eye, r: basis.r, u: basis.u, fw: basis.fw, focal, scale, n, inst, ground });
+    } else drawDrones2D(k, list);
+    drawOver(k, a, list);
+  }
+  /** The lights and airframes in 2D (no WebGL2, or ?gl=0): far to near. */
+  function drawDrones2D(k, list) {
+    list.sort((u, v) => v.p[2] - u.p[2]);
     // The lights first, all in one pass of added light (a glow adds the same whatever is drawn before it), then the
     // airframes, far to near.
     g.globalCompositeOperation = 'lighter';
@@ -467,6 +777,9 @@ function swarmPlayer(RUN) {
       }
     }
 
+  }
+  /** What is drawn over the drones, on the 2D canvas: the picked drone's ring, the camera drone, the figures. */
+  function drawOver(k, a, list) {
     // The picked drone: a ring and its neuron's id.
     const hit = picked >= 0 && list.find((d) => d.i === picked);
     if (hit) {
@@ -785,6 +1098,10 @@ function swarmPlayer(RUN) {
     const dpr = Math.min(1.5, devicePixelRatio);
     W = canvas.width = Math.round(r.width * dpr);
     H = canvas.height = Math.round(r.height * dpr);
+    if (glc) {
+      glc.width = W;
+      glc.height = H;
+    }
   }
   addEventListener('resize', resize);
   resize();
@@ -854,7 +1171,10 @@ function swarmPlayer(RUN) {
       cam.dist = size * DIST * (cam.spin ? 1.15 : 1);
     }
     if (!scaleByHand && scale !== autoScale()) $('size').value = String((scale = autoScale()));
+    const t0 = RUN.debug ? performance.now() : 0;
     draw();
+    // (?debug=1: the time a frame's drawing takes on this thread, averaged)
+    if (RUN.debug) RUN.debug.drawMs = 0.95 * (RUN.debug.drawMs ?? 0) + 0.05 * (performance.now() - t0);
     requestAnimationFrame(loop);
   }
   requestAnimationFrame(loop);
