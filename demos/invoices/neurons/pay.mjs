@@ -3,12 +3,11 @@
 // INV-108's connection drops after the money moved (exit 1 after the ledger write): the engine cannot know whether
 // it was paid, and records unknown.
 import fs from 'node:fs';
-import { answer, input, invoice, keyOf, ledger, money, paid, sleep } from './io.mjs';
+import { alreadyLine, keyOf, paidLine, toPay } from '../rules.mjs';
+import { answer, input, invoice, ledger, paid, sleep } from './io.mjs';
 const v = await input();
-let id;
-if (typeof v === 'object') id = v.id;
-else if (/^pay \S+$/.test(String(v).trim())) id = String(v).trim().split(' ')[1];
-else process.exit(0); // "hold INV-x": nothing to pay
+const id = toPay(v);
+if (!id) process.exit(0); // "hold INV-x": nothing to pay
 const inv = invoice(id);
 const key = keyOf(inv);
 try {
@@ -17,7 +16,7 @@ try {
   for (let i = 0; i < 100; i++) {
     const first = paid().find((p) => p.key === key);
     if (first) {
-      answer(`${id}: already paid as ${first.id} (${money(first.amount)}, invoice ${inv.number}): no second payment`);
+      answer(alreadyLine(id, first, inv));
       process.exit(0);
     }
     await sleep(100);
@@ -31,4 +30,4 @@ if (inv.crash) {
   process.stderr.write('connection to the bank dropped after the payment was sent\n');
   process.exit(1);
 }
-answer(`${id}: paid ${money(inv.amount)} for invoice ${inv.number}`);
+answer(paidLine(inv));

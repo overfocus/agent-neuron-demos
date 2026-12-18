@@ -2,13 +2,17 @@
 //
 //   npm run demo invoices                 Ada (controller) and Lin (CFO) decide on the desk
 //   npm run demo invoices -- --headless   they decide as invoices.data.json says
+//   npm run demo invoices -- --open       the live page (live/page.html): the same network on the engine built as
+//                                         WebAssembly, in a browser, with you as Ada and Lin
 //
 // Watch for: a clean 640 paying on its own; the controller's calls up to 25,000; dual control over it (INV-103:
 // both approve and it pays; INV-104: Lin denies and nothing moves); a price off the order and a bank account changed
 // yesterday, each shown to Ada as a flag; Lin trying to approve the controller's item and being refused (segregation
 // of duties); a resent invoice (INV-106) paid once; and a payment whose connection drops after the money moved
 // (INV-108), recorded unknown and settled by a reconcile run that asks the ledger.
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { answer, play, state } from '../../lib/desk.mjs';
@@ -23,12 +27,31 @@ export const meta = {
   name: 'invoices',
   title: 'Invoices: money moves only when the rules say so',
   about: 'Accounts payable: small clean invoices pay on their own, the controller decides the middle, two people must approve the large ones; flags go to a person; a duplicate is paid once; an unknown is reconciled.',
-  variants: [],
+  variants: ['--headless', '--open'],
 };
+
+/** The live page: serves demos/ (the page reads ../invoices.*.json and ../engine/) and opens it. */
+function serve(say) {
+  const DEMOS = path.dirname(HERE);
+  const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.json': 'application/json', '.wasm': 'application/wasm' };
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://x');
+    const file = path.join(DEMOS, path.normalize(url.pathname).replace(/^\/+/, ''));
+    if (!file.startsWith(DEMOS) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) return void res.writeHead(404).end();
+    res.writeHead(200, { 'content-type': types[path.extname(file)] ?? 'application/octet-stream' }).end(fs.readFileSync(file));
+  });
+  server.listen(0, '127.0.0.1', () => {
+    const url = `http://127.0.0.1:${server.address().port}/invoices/live/page.html`;
+    say(`Accounts payable, live: ${url} (Ctrl-C to stop)`);
+    if (process.platform === 'darwin') spawn('open', [url], { stdio: 'ignore', detached: true }).unref();
+  });
+  return new Promise(() => {});
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function main({ headless = false, say = console.log } = {}) {
+export async function main({ headless = false, flags = [], say = console.log } = {}) {
+  if (flags.includes('--open')) return serve(say);
   const data = JSON.parse(fs.readFileSync(DATA, 'utf8'));
   const dir = runDir('invoices');
   const inputs = path.join(dir, 'invoices.inputs.jsonl');

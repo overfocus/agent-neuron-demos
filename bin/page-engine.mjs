@@ -1,15 +1,15 @@
 // Copy the engine built as WebAssembly (agent-neuron's page host, decision 0033) into demos/<demo>/engine/ (city, the
-// ant city; fly, the swarm in a page), with the commit it was built from in engine/ENGINE. Build it first, in
+// ant city; fly, the swarm in a page; invoices, accounts payable live), with the commit it was built from in engine/ENGINE. Build it first, in
 // agent-neuron: npm run engine:page.
 //
-//   node bin/page-engine.mjs city|fly
+//   node bin/page-engine.mjs city|fly|invoices
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { AGENT_NEURON } from '../lib/engine.mjs';
 
 const demo = process.argv[2];
-if (!['city', 'fly'].includes(demo)) throw new Error('which demo: node bin/page-engine.mjs city|fly');
+if (!['city', 'fly', 'invoices'].includes(demo)) throw new Error('which demo: node bin/page-engine.mjs city|fly|invoices');
 const dest = path.resolve(path.dirname(new URL(import.meta.url).pathname), `../demos/${demo}/engine`);
 fs.mkdirSync(dest, { recursive: true });
 const wasm = path.join(AGENT_NEURON, 'rust-engine/web/target/wasm32-unknown-unknown/release/agent_neuron_page.wasm');

@@ -19,6 +19,7 @@
     "check": "node --test --test-concurrency=1 test/*.test.mjs",
     "city:engine": "node bin/page-engine.mjs city",
     "fly:engine": "node bin/page-engine.mjs fly",
+    "invoices:engine": "node bin/page-engine.mjs invoices",
     "fly:page": "node bin/fly-page.mjs"
   }
 }
