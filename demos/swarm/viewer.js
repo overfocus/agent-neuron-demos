@@ -167,8 +167,8 @@ function swarmPlayer(RUN) {
     if (RUN.delta) {
       packed = swarmUnpack(f, packed, RUN.q, dec16);
       P.push(packed.six);
-    } else P.push(dec16(f.pos));
-    if (f.col) colNow = dec8(f.col);
+    } else P.push(typeof f.pos === 'string' ? dec16(f.pos) : f.pos); // a page's own frames come as typed arrays
+    if (f.col) colNow = typeof f.col === 'string' ? dec8(f.col) : f.col;
     C.push(colNow);
     if (f.col && k > 0) lastChange = k;
     changedAt.push(lastChange);
@@ -254,7 +254,7 @@ function swarmPlayer(RUN) {
   // A quadcopter in its own frame (metres, before the size slider).
   const ARM = 0.35;
   const ROTOR = 0.2;
-  const ROTOR_PTS = Array.from({ length: 10 }, (_, k) => [Math.cos((k / 10) * 2 * Math.PI) * ROTOR, Math.sin((k / 10) * 2 * Math.PI) * ROTOR]);
+  const ROTOR_PTS = Array.from({ length: 8 }, (_, k) => [Math.cos((k / 8) * 2 * Math.PI) * ROTOR, Math.sin((k / 8) * 2 * Math.PI) * ROTOR]);
   const ARMS = [
     [ARM, ARM],
     [ARM, -ARM],
@@ -352,6 +352,29 @@ function swarmPlayer(RUN) {
 
   const infoEls = Array.from({ length: 5 }, () => document.createElement('span'));
   $('info').replaceChildren(...infoEls);
+  // A light's glow, drawn once a colour into a small canvas and stamped after: a gradient made new for every drone
+  // every frame was most of a frame's cost. Colours are rounded to 16 levels a channel for the cache.
+  const glows = new Map();
+  const GLOW = 64;
+  function glowOf(col) {
+    const key = ((col[0] >> 4) << 8) | ((col[1] >> 4) << 4) | (col[2] >> 4);
+    let c = glows.get(key);
+    if (c) return c;
+    c = document.createElement('canvas');
+    c.width = c.height = GLOW;
+    const x = c.getContext('2d');
+    const rgb = `${col[0]},${col[1]},${col[2]}`;
+    const gr = x.createRadialGradient(GLOW / 2, GLOW / 2, 0, GLOW / 2, GLOW / 2, GLOW / 2);
+    gr.addColorStop(0, `rgba(${rgb},0.95)`);
+    gr.addColorStop(0.35, `rgba(${rgb},0.35)`);
+    gr.addColorStop(1, `rgba(${rgb},0)`);
+    x.fillStyle = gr;
+    x.fillRect(0, 0, GLOW, GLOW);
+    if (glows.size > 512) glows.clear();
+    glows.set(key, c);
+    return c;
+  }
+
   function draw() {
     if (!F.length) return;
     const k = Math.max(0, Math.min(P.length - 1, Math.floor(tau)));
@@ -372,24 +395,22 @@ function swarmPlayer(RUN) {
     }
     list.sort((u, v) => v.p[2] - u.p[2]);
     shown = list;
+    // The lights first, all in one pass of added light (a glow adds the same whatever is drawn before it), then the
+    // airframes, far to near.
+    g.globalCompositeOperation = 'lighter';
+    for (const { i, s, p } of list) {
+      const col = colourOf(k, i);
+      if (col[0] + col[1] + col[2] === 0) continue;
+      const r = Math.max(2.5, (focal / p[2]) * scale * 1.1);
+      g.drawImage(glowOf(col), p[0] - r, p[1] - r, 2 * r, 2 * r);
+    }
+    g.globalCompositeOperation = 'source-over';
     for (const { i, s, p } of list) {
       const [x, y, z, yaw, pitch, roll] = s;
       const px = focal / p[2]; // pixels per metre here
       const col = colourOf(k, i);
       const rgb = `${col[0]},${col[1]},${col[2]}`;
       const dark = col[0] + col[1] + col[2] === 0;
-      // The light: a glow, added to what is behind it.
-      if (!dark) {
-        const r = Math.max(2.5, px * scale * 1.1);
-        g.globalCompositeOperation = 'lighter';
-        const glow = g.createRadialGradient(p[0], p[1], 0, p[0], p[1], r);
-        glow.addColorStop(0, `rgba(${rgb},0.95)`);
-        glow.addColorStop(0.35, `rgba(${rgb},0.35)`);
-        glow.addColorStop(1, `rgba(${rgb},0)`);
-        g.fillStyle = glow;
-        g.fillRect(p[0] - r, p[1] - r, 2 * r, 2 * r);
-        g.globalCompositeOperation = 'source-over';
-      }
       // Near enough: the airframe, turned.
       if (px * scale * ARM < 3) continue;
       const w = (b) => {
@@ -404,26 +425,27 @@ function swarmPlayer(RUN) {
       const hub = w([0, 0, 0.05]);
       g.lineWidth = Math.max(1, px * scale * 0.06);
       g.strokeStyle = 'rgba(205,215,235,0.9)';
+      g.fillStyle = 'rgba(150,170,200,0.18)';
+      // The four arms and their rotor discs as one path: one fill and one stroke a drone, not eight.
+      g.beginPath();
       for (const [ax, ay] of ARMS) {
         const tip = w([ax, ay, 0.05]);
         if (!hub || !tip) continue;
-        g.beginPath();
         g.moveTo(hub[0], hub[1]);
         g.lineTo(tip[0], tip[1]);
-        g.stroke();
         // The rotor disc about the arm's tip.
-        g.beginPath();
-        ROTOR_PTS.forEach(([rx, ry], m) => {
+        let open = false;
+        for (const [rx, ry] of ROTOR_PTS) {
           const q = w([ax + rx, ay + ry, 0.08]);
-          if (!q) return;
-          if (m === 0) g.moveTo(q[0], q[1]);
+          if (!q) continue;
+          if (!open) g.moveTo(q[0], q[1]);
           else g.lineTo(q[0], q[1]);
-        });
-        g.closePath();
-        g.fillStyle = 'rgba(150,170,200,0.18)';
-        g.fill();
-        g.stroke();
+          open = true;
+        }
+        if (open) g.closePath();
       }
+      g.fill();
+      g.stroke();
       // The nose: a mark from the hub forward, in the light's colour.
       const nose = w([ARM * 1.3, 0, 0.05]);
       if (hub && nose) {
@@ -748,8 +770,10 @@ function swarmPlayer(RUN) {
 
   function resize() {
     const r = canvas.getBoundingClientRect();
-    W = canvas.width = Math.round(r.width * devicePixelRatio);
-    H = canvas.height = Math.round(r.height * devicePixelRatio);
+    // At most 1.5 canvas pixels a CSS pixel: a retina screen's 2 would fill 1.8 times the pixels for little to see.
+    const dpr = Math.min(1.5, devicePixelRatio);
+    W = canvas.width = Math.round(r.width * dpr);
+    H = canvas.height = Math.round(r.height * dpr);
   }
   addEventListener('resize', resize);
   resize();
