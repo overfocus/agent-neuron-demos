@@ -8,7 +8,7 @@
 //   ?held=1       a page that holds this one starts and stops it ('play' / 'pause' messages) as it scrolls by
 //   ?debug=1      window.fly: the worker, the last frame and the frames drawn, for a browser check
 const MENU = ['wall', 'sphere', 'helix', 'wave', 'ring', 'chevron', 'text', 'land'];
-export const COUNTS = [50, 100, 200, 400]; // 800 takes a laptop's browser about three seconds of work a second
+export const COUNTS = [50, 100, 200, 400]; // 800: since agent-neuron 1669d97 the engine keeps up (about 0.2 to 0.6 s of work a second in Chrome), but drawing 800 drones runs at about 18 frames a second
 // ms: the ground station's clock. Twice the recorded swarm's: the engine's work is a tick's, so this halves it, and the
 // viewer eases each drone between ticks (the recorded runs are drawn from 2.5 frames a second). The drones fly the
 // same: at 200 drones the closest pass and the landing are as at 200 ms (npm run demo fly -- --tick 400).
