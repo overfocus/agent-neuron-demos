@@ -305,14 +305,23 @@ function swarmPlayer(RUN) {
   function sample(k0, a, i) {
     const p0 = P[k0];
     const p1 = P[Math.min(P.length - 1, k0 + 1)];
+    // The frames either side, for a curve through the four (Catmull-Rom): a drone's speed changes smoothly from one
+    // frame to the next, where a straight line between each two turned it at every frame, a jolt a tick.
+    const pm = P[Math.max(0, k0 - 1)];
+    const p2 = P[Math.min(P.length - 1, k0 + 2)];
     const at = (p, j) => p[6 * i + j];
-    const lerp = (j) => (at(p0, j) + (at(p1, j) - at(p0, j)) * a) / (j < 3 ? 10 : 1000);
+    const a2 = a * a;
+    const a3 = a2 * a;
+    const curve = (j) => {
+      const [u0, u1, u2, u3] = [at(pm, j), at(p0, j), at(p1, j), at(p2, j)];
+      return 0.5 * (2 * u1 + (u2 - u0) * a + (2 * u0 - 5 * u1 + 4 * u2 - u3) * a2 + (3 * u1 - u0 - 3 * u2 + u3) * a3) / 10;
+    };
     const ang = (j) => {
       const u = at(p0, j) / 1000;
       const v = at(p1, j) / 1000;
       return u + Math.atan2(Math.sin(v - u), Math.cos(v - u)) * a;
     };
-    return [lerp(0), lerp(1), lerp(2), ang(3), ang(4), ang(5)];
+    return [curve(0), curve(1), Math.max(0, curve(2)), ang(3), ang(4), ang(5)]; // not under the ground on landing
   }
   function colourOf(k, i) {
     const c = C[k];
@@ -573,6 +582,8 @@ function swarmPlayer(RUN) {
       lastFormation = f.formation;
     };
     if (RUN.feed) RUN.feed(add);
+    // A page that flies the swarm itself plays it as it flies: no speed to choose.
+    if (RUN.feed) $('speed').style.display = 'none';
     const src = RUN.feed ? null : new EventSource('frames');
     if (src) src.onmessage = (e) => add(JSON.parse(e.data));
     src?.addEventListener('end', () => {
@@ -801,6 +812,8 @@ function swarmPlayer(RUN) {
   }
   if (want.has('paused')) $('play').click();
 
+  // Frames a live view plays behind the newest: room for a frame to come late without the drones stopping.
+  const LAG = 2;
   let then = performance.now();
   function loop(now) {
     // A frame's time can come before the one the page started with.
@@ -811,12 +824,25 @@ function swarmPlayer(RUN) {
       playing = clock.playing();
       tau = Math.max(0, Math.min(F.length - 1, ((clock.at(now) - msOf(0)) / RUN.tick)));
     } else if (playing && F.length) {
-      tau += (dt * 1000 * speed) / RUN.tick;
-      // Live, the newest frame is the edge: wait there, a frame behind, for the next.
-      const edge = Math.max(0, F.length - 2);
-      if (RUN.live && (following || tau > edge)) tau = following ? Math.min(Math.max(tau, edge - 1), edge) : edge;
-      else if (!RUN.live && tau >= F.length - 1) tau = 0;
+      const step = (dt * 1000 * speed) / RUN.tick;
+      const newest = F.length - 1;
+      if (RUN.live && following) {
+        // (at the engine's own pace: faster than it, the drones would race to the newest frame and wait there)
+        const step = (dt * 1000) / RUN.tick;
+        // Live, following: frames come when they come (a tick early, a tick late), so play LAG frames behind the
+        // newest, a little faster when further behind and slower when nearer, never past it. Pinned to the edge, a
+        // late frame stopped the drones and an early one made them jump.
+        const target = newest - LAG;
+        if (tau < target - 4) tau = target; // far behind (the page was hidden): catch up at once
+        const rate = Math.min(2, Math.max(0.25, 1 + 0.6 * (target - tau)));
+        tau = Math.max(0, Math.min(newest, tau + step * rate));
+      } else {
+        tau += step;
+        if (RUN.live && tau > newest) tau = newest;
+        else if (!RUN.live && tau >= newest) tau = 0;
+      }
     }
+    if (RUN.debug) Object.assign(RUN.debug, { tau, sample, frames: P });
     if (cam.spin) cam.yaw += dt * 0.12;
     if (cam.chase && picked >= 0 && F.length) cam.chaseYaw = swarmEase(cam.chaseYaw, sample(Math.max(0, Math.min(P.length - 1, Math.floor(tau))), 0, picked)[3], dt);
     // Ease the camera toward the formation in the air now.
