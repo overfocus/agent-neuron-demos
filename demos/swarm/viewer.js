@@ -2,6 +2,9 @@
 // camera. Plain canvas, no libraries. The page that holds it (player.html,
 // written by demo.mjs) sets `RUN` before this script:
 //   RUN = { n, tick, frames: [{ t, formation, settled, minSep, reports, pos, col?, cam? }] }
+// A page that flies the swarm itself (demos/fly) gives, with `live`: `feed(add)`, which calls add(frame) for each
+// new frame, in place of the demo's /frames stream; `send(what, body)`, which answers a directed pick ({ok, error})
+// in place of a POST to the demo; and `keep`, the most frames kept (the oldest go: a page may fly for hours).
 // `cam` is the camera drone's report ({eye, look, fov}): the "camera" view
 // looks through it, and the other views draw it.
 // `pos` is base64 Int16, six a drone: x, y, z in decimetres, then yaw, pitch,
@@ -172,6 +175,16 @@ function swarmPlayer(RUN) {
     fit.push(framing(P[k]));
   }
   for (const f of RUN.frames) addFrame(f);
+  /** Over RUN.keep frames, the oldest go (a quarter of them at once), and every index into them moves down. */
+  function trim() {
+    if (!RUN.keep || F.length <= RUN.keep) return;
+    const d = Math.ceil(RUN.keep / 4);
+    for (const a of [F, P, C, fit]) a.splice(0, d);
+    changedAt.splice(0, d);
+    for (let k = 0; k < changedAt.length; k++) changedAt[k] = Math.max(0, changedAt[k] - d);
+    lastChange = Math.max(0, lastChange - d);
+    tau = Math.max(0, tau - d);
+  }
 
   const first = fit.find(Boolean);
   let mid = first ? first.mid.slice() : [0, 0, 20];
@@ -529,16 +542,18 @@ function swarmPlayer(RUN) {
       following = true;
       if (!playing) $('play').click();
     };
-    const src = new EventSource('frames');
     let lastFormation = null;
-    src.onmessage = (e) => {
-      const f = JSON.parse(e.data);
+    const add = (f) => {
       addFrame(f);
+      trim();
       if (f.cam) hasDrone = true;
       if (f.formation !== lastFormation || F.length % 25 === 0) drawBands();
       lastFormation = f.formation;
     };
-    src.addEventListener('end', () => {
+    if (RUN.feed) RUN.feed(add);
+    const src = RUN.feed ? null : new EventSource('frames');
+    if (src) src.onmessage = (e) => add(JSON.parse(e.data));
+    src?.addEventListener('end', () => {
       src.close();
       RUN.live = false;
       $('live').textContent = 'ended';
@@ -557,8 +572,7 @@ function swarmPlayer(RUN) {
       $('info').dataset.note = what;
     };
     const send = (url, body) =>
-      fetch(url, { method: 'POST', body: JSON.stringify(body ?? {}) })
-        .then((r) => r.json())
+      (RUN.send ? Promise.resolve().then(() => RUN.send(url, body ?? {})) : fetch(url, { method: 'POST', body: JSON.stringify(body ?? {}) }).then((r) => r.json()))
         .then((r) => say(r.ok ? '' : r.error))
         .catch((e) => say(String(e)));
     const buttons = {};
@@ -799,7 +813,8 @@ function swarmPlayer(RUN) {
 if (typeof document !== 'undefined') {
   const url = new URLSearchParams(location.search).get('frames') || 'frames.json.gz';
   if (typeof RUN !== 'undefined') swarmPlayer(RUN);
-  else {
+  else if (document.currentScript?.dataset.self === undefined) {
+    // (<script src="viewer.js" data-self>: the page calls swarmPlayer itself, demos/fly)
     // A dark pane over the canvas (embed=1 too, which hides only the bar) until the frames are in.
     const pane = document.createElement('div');
     pane.style.cssText = 'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:16px;background:#05070d;color:#fff;font:600 18px system-ui,sans-serif;z-index:5';

@@ -17,6 +17,8 @@
     "stage": "node bin/stage.mjs",
     "test": "node --test --test-concurrency=1 test/*.test.mjs",
     "check": "node --test --test-concurrency=1 test/*.test.mjs",
-    "city:engine": "node bin/city-engine.mjs"
+    "city:engine": "node bin/page-engine.mjs city",
+    "fly:engine": "node bin/page-engine.mjs fly",
+    "fly:page": "node bin/fly-page.mjs"
   }
 }
