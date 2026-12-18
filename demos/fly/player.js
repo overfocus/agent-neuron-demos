@@ -1,21 +1,20 @@
 // The drone swarm, flown in the page: the engine (agent-neuron's page host, WebAssembly) runs the swarm's network
-// here, the drones fly the swarm's own program (sky.mjs), and the swarm's 3D viewer (../swarm/viewer.js) draws each
-// tick as the world sees it. A visitor picks the formations; the world plans each from where the drones are.
+// in a worker (worker.mjs), the drones flying the swarm's own program (sky.mjs), and the swarm's 3D viewer
+// (../swarm/viewer.js) draws each tick as the world sees it, here on the page's thread. A tick's work never holds up a
+// frame. A visitor picks the formations; the world plans each from where the drones are.
 //
 //   ?drones=<n>   how many (50 to 400; a phone starts with 50, a computer with 200: the engine's work grows with each
 //                 drone, about a third of a millisecond a drone a second of flight on a laptop)
 //   ?held=1       a page that holds this one starts and stops it ('play' / 'pause' messages) as it scrolls by
-//   ?debug=1      window.fly: the sky, the page host and the pace, for a browser check
-import { shape, SHAPES } from '../swarm/shapes.mjs';
-import { openPage } from './engine/page.mjs';
-import { sky } from './sky.mjs';
-
+//   ?debug=1      window.fly: the worker, the last frame and the frames drawn, for a browser check
 const MENU = ['wall', 'sphere', 'helix', 'wave', 'ring', 'chevron', 'text', 'land'];
 export const COUNTS = [50, 100, 200, 400]; // 800 takes a laptop's browser about three seconds of work a second
-const TICK = 200; // ms: the ground station's clock, as the recorded swarm's
+// ms: the ground station's clock. Twice the recorded swarm's: the engine's work is a tick's, so this halves it, and the
+// viewer eases each drone between ticks (the recorded runs are drawn from 2.5 frames a second). The drones fly the
+// same: at 200 drones the closest pass and the landing are as at 200 ms (npm run demo fly -- --tick 400).
+const TICK = 400;
 const SPACING = 4; // m between neighbours
-const KEEP = 1500; // frames the viewer keeps: five minutes to scrub back through
-const BUDGET = 24; // ms of engine work a drawn frame may take; past it the show runs slower than the clock
+const KEEP = 750; // frames the viewer keeps: five minutes to scrub back through
 
 const q = new URLSearchParams(location.search);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -24,17 +23,14 @@ const held = q.get('held') === '1';
 const $ = (id) => document.getElementById(id);
 // Listening from the start: the page that holds this one says 'play' when its frame loads, before the engine has.
 let shownOn = !held;
+let worker = null;
+const tellShown = () => worker?.postMessage({ type: 'shown', on: shownOn && !document.hidden });
 addEventListener('message', (e) => {
   if (e.data === 'play') shownOn = true;
   if (e.data === 'pause') shownOn = false;
+  tellShown();
 });
-
-const b64 = (a) => {
-  const u = new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
-  let s = '';
-  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
-  return btoa(s);
-};
+document.addEventListener('visibilitychange', tellShown);
 
 /** The engine's bytes, with progress. */
 async function loadEngine(onProgress) {
@@ -54,107 +50,49 @@ async function loadEngine(onProgress) {
   return new Blob(parts).arrayBuffer();
 }
 
-/** The frame the viewer draws, from what the world knows now (the recorded swarm's frame line). */
-function frameOf(s, colors) {
-  const st = s.state;
-  const six = new Int16Array(6 * n);
-  let settled = 0;
-  for (let i = 0; i < n; i++) {
-    for (let a = 0; a < 3; a++) {
-      six[6 * i + a] = Math.round(st.pos[3 * i + a] * 10);
-      six[6 * i + 3 + a] = Math.round(st.att[3 * i + a] * 1000);
-    }
-    if (Math.hypot(st.tgt[4 * i] - st.pos[3 * i], st.tgt[4 * i + 1] - st.pos[3 * i + 1], st.tgt[4 * i + 2] - st.pos[3 * i + 2]) < 1) settled += 1;
-  }
-  const f = { t: st.t, formation: st.formation, settled: settled / n, minSep: st.minSep, reports: st.reports, pos: b64(six) };
-  if (colors) f.col = b64(st.col);
-  return f;
-}
-
 async function start() {
   const pane = $('loading');
   const bytes = await loadEngine((got, total) => (pane.textContent = total ? `Loading the engine\u2026 ${Math.min(100, Math.floor((got * 100) / total))}%` : `Loading the engine\u2026 ${Math.round(got / 1024)} KB`));
-  const s = sky({ drones: n, tick: TICK, deliver: 'each', pad: SHAPES.pad(n, SPACING) });
-  const page = await openPage(bytes, s.network, s.programs);
-
-  // What the visitor picked, sent in at the next tick: the world plans it from where the drones are then.
-  let pending = { formation: 'sphere', shape: 'sphere', slots: shape('sphere', n, SPACING) };
-  function pick(what, body) {
-    const name = what === 'end' ? 'land' : body.text !== undefined ? `text=${String(body.text).slice(0, 40)}` : String(body.name ?? '');
-    if (!name.startsWith('text=') && !MENU.includes(name)) return { ok: false, error: `no formation '${name}'` };
-    const label = name.startsWith('text=') ? name.slice(5) : name;
-    pending = { formation: label, shape: name.startsWith('text=') ? 'text' : name, slots: name === 'land' ? shape('pad', n, SPACING) : shape(name, n, SPACING) };
-    return { ok: true, formation: label };
-  }
-
+  worker = new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
   let add = null;
-  let colors = -1;
-  const emit = () => {
-    if (!add) return;
-    add(frameOf(s, s.state.colors !== colors));
-    colors = s.state.colors;
+  let last = null;
+  const waiting = []; // the viewer's picks, answered in order
+  worker.onerror = (e) => {
+    pane.hidden = false;
+    pane.textContent = `The swarm stopped: ${e.message ?? e}`;
   };
+  await new Promise((ready, failed) => {
+    worker.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === 'frame') {
+        last = m.f;
+        add?.(m.f);
+      } else if (m.type === 'pace') $('info').dataset.note = m.note;
+      else if (m.type === 'picked') waiting.shift()?.(m);
+      else if (m.type === 'ready') ready();
+      else if (m.type === 'failed') failed(new Error(m.error));
+    };
+    worker.postMessage({ type: 'start', wasm: bytes, drones: n, tick: TICK, spacing: SPACING }, [bytes]);
+  });
 
-  // The clock: a tick every TICK ms of the page's time, while the page is on the screen. Each tick: the visitor's
-  // pick if any, the tick, the engine run to it. When the work outruns BUDGET a frame, the rest waits: the show slows.
-  let t = 0;
-  let owed = 0; // ms of flight due and not flown
-  let work = 0; // ms of engine work, and of flight, over the last few seconds: the pace
-  let flown = 0;
-  let wall = 0; // ms of the page's time on the screen, over the same seconds
-  let then = performance.now();
-  function clock(now) {
-    const dt = Math.min(250, now - then);
-    then = now;
-    if (shownOn && !document.hidden) {
-      owed = Math.min(owed + dt, 4 * TICK);
-      wall += dt;
-      const began = performance.now();
-      while (owed >= TICK && performance.now() - began < BUDGET) {
-        t += 1;
-        if (pending) {
-          page.inject({ source: 'control', payload: pending });
-          pending = null;
-        }
-        page.inject({ source: 'control', payload: { t, dt: TICK / 1000 } });
-        page.advance(t * TICK);
-        page.events(); // nothing here reads them; taken so they are not kept
-        owed -= TICK;
-        flown += TICK;
-        emit();
-      }
-      work += performance.now() - began;
-      if (flown >= 3000) {
-        // The pace: flight flown over time shown (a tick is flown when it is due, so a little under 1 is on time).
-        const pace = flown / Math.max(1, wall);
-        $('info').dataset.note = `${n} drones \u00b7 ${Math.round((work * 1000) / flown)} ms of engine work a second${pace < 0.9 ? ' \u00b7 slower than the clock: try fewer drones' : ''}`;
-        work = 0;
-        flown = 0;
-        wall = 0;
-      }
-    }
-    requestAnimationFrame(clock);
-  }
-
-  // The viewer: the swarm's, live, fed from here.
+  // The viewer: the swarm's, live, fed from the worker.
   window.swarmPlayer({
     n,
     tick: TICK,
-    frames: [],
+    frames: last ? [last] : [],
     live: true,
     keep: KEEP,
     direct: MENU,
-    feed: (f) => {
-      add = f;
-      emit();
-    },
-    send: pick,
+    feed: (f) => (add = f),
+    send: (what, body) => new Promise((answer) => {
+      waiting.push(answer);
+      worker.postMessage({ type: 'pick', what, body });
+    }),
   });
-  $('name').textContent = `${n} drones, live`;
   pane.hidden = true;
-  if (q.get('debug') === '1') window.fly = { sky: s, page, get t() { return t; }, pick };
+  if (q.get('debug') === '1') window.fly = { worker, get last() { return last; } };
   if (window.parent !== window) window.parent.postMessage({ type: 'ready' }, '*');
-  requestAnimationFrame(clock);
+  tellShown();
 }
 
 // How many drones: a choice in the formation box, which opens the page again with that many.
