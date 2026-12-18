@@ -1,7 +1,7 @@
 // The engine's side of the live swarm, in a worker: the page host (engine/page.mjs), the sky's programs (sky.mjs) and
 // the ground station's clock run here, off the page's thread, so a tick's work never holds up a frame being drawn.
 // The page (player.js) only draws. Messages:
-//   in:  {type: 'start', wasm, drones, tick, spacing}   the engine's bytes (transferred) and the swarm
+//   in:  {type: 'start', wasm, drones, tick, spacing, limits}   the engine's bytes (transferred), the swarm, its speeds
 //        {type: 'pick', what, body}                     a formation the visitor picked (as the viewer sends it)
 //        {type: 'shown', on}                            whether the page is on the screen: the clock runs only then
 //   out: {type: 'ready'} | {type: 'frame', f} | {type: 'picked', ok, error?} | {type: 'pace', note} | {type: 'failed', error}
@@ -101,7 +101,7 @@ onmessage = async (e) => {
       n = m.drones;
       TICK = m.tick;
       SPACING = m.spacing;
-      s = sky({ drones: n, tick: TICK, deliver: 'each', pad: SHAPES.pad(n, SPACING) });
+      s = sky({ drones: n, tick: TICK, deliver: 'each', pad: SHAPES.pad(n, SPACING), limits: m.limits });
       page = await openPage(m.wasm, s.network, s.programs);
       pending = { formation: 'sphere', shape: 'sphere', slots: shape('sphere', n, SPACING) };
       frame();

@@ -10,7 +10,7 @@
 // those two drones' slots would cost less, which the assignment rules out.
 // The drones (drone.mjs) fly those lines; their own pushing apart is a
 // safety net, not the plan.
-import { ACC, VMAX, VZ } from './neurons/flight.mjs';
+import { LIMITS } from './neurons/flight.mjs';
 
 const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
@@ -68,16 +68,16 @@ export function assign(start, slots) {
 /**
  * Seconds for every drone to fly its line, leaving and arriving together on
  * the eased profile the drones fly (3s^2 - 2s^3: top speed 1.5x the mean, top
- * acceleration 6 D / T^2), within VMAX across, VZ up or down and ACC.
+ * acceleration 6 D / T^2), within the drones' limits (flight.mjs LIMITS: top speed across, up or down, acceleration).
  */
-export function transit(start, goals) {
+export function transit(start, goals, lim = LIMITS) {
   let T = 2;
   start.forEach((a, i) => {
     const b = goals[i];
     const across = Math.hypot(b[0] - a[0], b[1] - a[1]);
     const up = Math.abs(b[2] - a[2]);
     const D = Math.hypot(across, up);
-    T = Math.max(T, (1.5 * across) / VMAX, (1.5 * up) / VZ, Math.sqrt((6 * D) / ACC));
+    T = Math.max(T, (1.5 * across) / lim.vmax, (1.5 * up) / lim.vz, Math.sqrt((6 * D) / lim.acc));
   });
   return Math.ceil(T * 10) / 10;
 }

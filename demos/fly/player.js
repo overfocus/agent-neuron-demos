@@ -14,6 +14,9 @@ export const COUNTS = [50, 100, 200, 400]; // 800 takes a laptop's browser about
 // same: at 200 drones the closest pass and the landing are as at 200 ms (npm run demo fly -- --tick 400).
 const TICK = 400;
 const SPACING = 4; // m between neighbours
+// Twice the recorded swarm's top speeds, and four times its acceleration: every flight takes half as long. At 200 and
+// 400 drones the closest pass stays 2.4 to 2.7 m (at three times, 1.4 m), and every formation settles (test/fly.test.mjs).
+const LIMITS = { vmax: 20, vz: 10, acc: 24 };
 const KEEP = 750; // frames the viewer keeps: five minutes to scrub back through
 
 const q = new URLSearchParams(location.search);
@@ -72,7 +75,7 @@ async function start() {
       else if (m.type === 'ready') ready();
       else if (m.type === 'failed') failed(new Error(m.error));
     };
-    worker.postMessage({ type: 'start', wasm: bytes, drones: n, tick: TICK, spacing: SPACING }, [bytes]);
+    worker.postMessage({ type: 'start', wasm: bytes, drones: n, tick: TICK, spacing: SPACING, limits: LIMITS }, [bytes]);
   });
 
   // The viewer: the swarm's, live, fed from the worker.

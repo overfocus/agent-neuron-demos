@@ -5,8 +5,10 @@
 export const VMAX = 10; // m/s across
 export const VZ = 5; // m/s up or down
 export const ACC = 6; // m/s^2
+/** The limits a drone flies to, and the plan plans to (plan.mjs transit): a page may fly faster (demos/fly). */
+export const LIMITS = { vmax: VMAX, vz: VZ, acc: ACC };
 export const SEP = 2; // m: closer than this, a drone pushes away (a safety net: the plan keeps them farther)
-const PUSH = 14; // m/s at contact: stronger than VMAX, so keeping clear wins over arriving
+const PUSH = 1.4; // times the top speed, at contact (14 m/s at 10): stronger than it, so keeping clear wins over arriving
 const YAW_RATE = Math.PI / 2; // rad/s
 const TILT = (25 * Math.PI) / 180;
 const G = 9.81;
@@ -24,7 +26,7 @@ const clampLen = (v, max) => {
  * slot's x, y, z in decimetres and yaw in milliradians; `me` what this drone
  * remembers ({vx, vy, vz, yaw}), changed in place.
  */
-export function step(i, view, pos, tgt, me, from) {
+export function step(i, view, pos, tgt, me, from, lim = LIMITS) {
   const dt = view.dt;
   const n = pos.length / 3;
   const x = pos[3 * i] / 10;
@@ -56,16 +58,16 @@ export function step(i, view, pos, tgt, me, from) {
     if (r >= SEP) continue;
     // Two drones at the same point part along their index, so they do not stay stuck.
     const u = r > 1e-6 ? d.map((c) => c / r) : [Math.cos(i - j), Math.sin(i - j), 0];
-    const k = PUSH * (1 - r / SEP);
+    const k = PUSH * lim.vmax * (1 - r / SEP);
     want = want.map((c, a) => c + u[a] * k);
   }
-  want = clampLen(want, VMAX);
-  want[2] = Math.max(-VZ, Math.min(VZ, want[2]));
+  want = clampLen(want, lim.vmax);
+  want[2] = Math.max(-lim.vz, Math.min(lim.vz, want[2]));
 
   const v0 = [me.vx ?? 0, me.vy ?? 0, me.vz ?? 0];
   const dv = clampLen(
     want.map((c, a) => c - v0[a]),
-    ACC * dt,
+    lim.acc * dt,
   );
   const v = v0.map((c, a) => c + dv[a]);
   [me.vx, me.vy, me.vz] = v;
