@@ -10,7 +10,7 @@
 // those two drones' slots would cost less, which the assignment rules out.
 // The drones (drone.mjs) fly those lines; their own pushing apart is a
 // safety net, not the plan.
-import { ACC, VMAX, VZ } from './neurons/drone.mjs';
+import { ACC, VMAX, VZ } from './neurons/flight.mjs';
 
 const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 
