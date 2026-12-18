@@ -76,7 +76,9 @@ async function start() {
   });
 
   // The viewer: the swarm's, live, fed from the worker.
+  const debug = {};
   window.swarmPlayer({
+    debug,
     n,
     tick: TICK,
     frames: last ? [last] : [],
@@ -90,7 +92,7 @@ async function start() {
     }),
   });
   pane.hidden = true;
-  if (q.get('debug') === '1') window.fly = { worker, get last() { return last; } };
+  if (q.get('debug') === '1') window.fly = { worker, debug, get last() { return last; } };
   if (window.parent !== window) window.parent.postMessage({ type: 'ready' }, '*');
   tellShown();
 }
