@@ -1,0 +1,28 @@
+{
+  "version": 0,
+  "name": "aml",
+  "description": "Transaction monitoring: each customer's new activity goes to three check agents (sanctions, velocity, counterparty) at once. A case waits for all three (a threshold-3 join) and opens only when two or more flag it; otherwise it is cleared, with the record of what each check said. An open case goes to the analyst. Newer activity for the same customer replaces the waiting case: the desk withdraws it, a late answer is refused, and the new case carries everything. Filing a report with the regulator is an effect.",
+  "neurons": [
+    { "id": "activity", "description": "A customer's recent activity, keyed by customer: newer activity replaces what is waiting.", "source": true },
+    { "id": "sanctions", "description": "Screens every counterparty against the sanctions list (a fuzzy name match).", "run": ["node", "neurons/check.mjs", "sanctions"], "env": ["AML_DATA"] },
+    { "id": "velocity", "description": "Unusual amounts or speed: deposits kept just under the reporting line, or outflows far over the customer's normal month.", "run": ["node", "neurons/check.mjs", "velocity"], "env": ["AML_DATA"] },
+    { "id": "counterparty", "description": "Who the money goes to: new beneficiaries in high-risk countries.", "run": ["node", "neurons/check.mjs", "counterparty"], "env": ["AML_DATA"] },
+    { "id": "case", "description": "Acts when all three checks have reported, and counts the flags.", "run": ["node", "neurons/case.mjs"], "threshold": 3, "within": 60000 },
+    { "id": "open", "description": "Two flags or more: the analyst's case. Fewer: quiet.", "run": ["node", "neurons/open.mjs"], "env": ["AML_DATA"] },
+    { "id": "clear", "description": "Fewer than two flags: cleared, with what each check said. Two or more: quiet.", "run": ["node", "neurons/clear.mjs"], "env": ["DEMO_DIR"] },
+    { "id": "analyst", "description": "Kit, the analyst: file a report, or close the case with the reason.", "human": true, "timeout": 1800000 },
+    { "id": "file", "description": "Files the suspicious activity report with the regulator. An effect: once sent it cannot be taken back.", "run": ["node", "neurons/file.mjs"], "env": ["DEMO_DIR"], "effect": true }
+  ],
+  "links": [
+    { "from": "activity", "to": "sanctions" },
+    { "from": "activity", "to": "velocity" },
+    { "from": "activity", "to": "counterparty" },
+    { "from": "sanctions", "to": "case" },
+    { "from": "velocity", "to": "case" },
+    { "from": "counterparty", "to": "case" },
+    { "from": "case", "to": "open" },
+    { "from": "case", "to": "clear" },
+    { "from": "open", "to": "analyst" },
+    { "from": "analyst", "to": "file" }
+  ]
+}

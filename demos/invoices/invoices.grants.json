@@ -1,0 +1,7 @@
+{
+  "version": 0,
+  "people": [
+    { "id": "ada", "name": "Ada", "roles": ["controller"], "answers": ["controller", "dual-controller"] },
+    { "id": "lin", "name": "Lin", "roles": ["cfo"], "answers": ["cfo"] }
+  ]
+}

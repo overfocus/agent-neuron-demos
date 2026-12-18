@@ -88,6 +88,8 @@ npm run demo                       # the list
 npm run demo backlog -- --headless # 15 bugs, 5 requirements, 2 architecture changes, a team of three
 npm run demo spend -- --headless   # the manager lowers the budget, as a policy diff
 npm run demo refunds -- --headless # an irreversible payment, a duplicate, a crash nobody can call
+npm run demo invoices -- --headless # accounts payable: dual control, flags, a duplicate, an unknown
+npm run demo aml -- --headless     # two signals open a case; newer activity withdraws a stale one
 npm run demo oncall -- --headless  # a decision that goes stale before it is made
 npm run demo companies -- --headless # four engines, two companies: partners that go dark
 npm run demo colony                # 24 ants, food, a nest, and no one in charge
@@ -199,6 +201,27 @@ Variant: `--tie`. Lin picks patch-b; Sam's question offers both; Sam says No; no
 3. Sam pays R-3, denies R-4 (reason on the record), pays R-6.
 4. R-6's connection drops after the money moved: `UNKNOWN`, not an error. *Nobody can say whether it happened, and the trace says exactly that.*
 5. The stage switches to the reconcile run: `lookup: R-6 WAS paid ... Do not pay again.`
+
+#### invoices (≈ 18 s at `--pace 3`, plus a reconcile run)
+
+`npm run demo invoices -- --headless --pace 3`
+
+1. Eight invoices. `match` prints each against its order: clean, or with its flags. INV-101 (640, clean) pays on its own.
+2. Lin, the CFO, tries to approve INV-102: it is the controller's item, and the desk refuses her (`403`). *Segregation of duties is the grants file, not a habit.*
+3. Ada pays INV-102 (4,800). INV-103 (86,000) and INV-104 (31,500) each go to both: both approve 103 and `dual` passes it on; Lin denies 104 and nothing moves.
+4. INV-105 is 400 over its order and INV-107's bank details changed yesterday: both reach Ada with the flag, and she holds both, each with her reason.
+5. INV-108's connection drops after the money moved: `UNKNOWN`. INV-106, the same vendor invoice resent under a new id, is answered with the first payment: no second payment.
+6. The reconcile run: `lookup: INV-108 WAS paid ... Do not pay again.`
+
+#### aml (≈ 20 s at `--pace 3`)
+
+`npm run demo aml -- --headless --pace 3`
+
+1. Five customers' activity. Each batch fans out to three checks; `case` waits for all three.
+2. The bakery: no flags; the freight forwarder: one (a new beneficiary in a high-risk country). Both are **cleared, on the record**, with what every check said.
+3. The car dealer (deposits just under the reporting line, then a wire to a new high-risk beneficiary) and the payroll bureau (a big month of new payees) each open a case on two flags.
+4. The trader's first wire opens a case (a near-match on the sanctions list); Kit starts reading. A second wire to the same name arrives: the case is **withdrawn** and Kit's answer to it is refused, `410`. The new case carries both wires.
+5. Kit files on the car dealer and the trader and closes the payroll bureau with the reason. `file` is the effect: two reports.
 
 #### oncall (≈ 10 s at `--pace 3`)
 

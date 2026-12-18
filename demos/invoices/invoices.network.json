@@ -1,0 +1,36 @@
+{
+  "version": 0,
+  "name": "invoices",
+  "description": "Accounts payable: a match agent checks each invoice against its order and receipt and against the vendor's bank record. A clean small invoice pays on its own; up to the dual limit the controller decides; over it the controller and the CFO must both approve (a threshold-2 join: one No pays nothing). A price off the order or bank details changed lately always go to a person, with the reason. Paying is an effect, idempotent by the vendor's invoice number: a duplicate is never paid twice, and a crash after the money moved is unknown, reconciled from the ledger.",
+  "neurons": [
+    { "id": "invoices", "description": "Vendor invoices as they arrive, keyed by our invoice id.", "source": true },
+    { "id": "match", "description": "The match agent: the invoice against its purchase order, the goods receipt and the vendor's bank record. Proposes the payment with any flags.", "run": ["node", "neurons/match.mjs"], "env": ["INVOICE_DATA"] },
+    { "id": "auto", "description": "Clean and under the auto limit: on to pay. Otherwise quiet.", "run": ["node", "neurons/auto.mjs"], "env": ["INVOICE_DATA"] },
+    { "id": "ask", "description": "Up to the dual limit, over the auto limit or flagged: the controller's ask. Otherwise quiet.", "run": ["node", "neurons/ask.mjs"], "env": ["INVOICE_DATA"] },
+    { "id": "ask-dual", "description": "Over the dual limit: one ask, to the controller and the CFO each. Otherwise quiet.", "run": ["node", "neurons/ask-dual.mjs"], "env": ["INVOICE_DATA"] },
+    { "id": "controller", "description": "Ada, the controller: pay or hold.", "human": true, "timeout": 1800000 },
+    { "id": "dual-controller", "description": "Ada's half of a large payment: approve or deny.", "human": true, "timeout": 1800000 },
+    { "id": "cfo", "description": "Lin, the CFO: her half of a large payment.", "human": true, "timeout": 1800000 },
+    { "id": "dual", "description": "Dual control: acts when both have answered, and passes the payment on only if both approved.", "run": ["node", "neurons/dual.mjs"], "threshold": 2, "within": 86400000 },
+    { "id": "pay", "description": "Pays the vendor, idempotent by vendor and invoice number. An effect.", "run": ["node", "neurons/pay.mjs"], "env": ["INVOICE_DATA", "DEMO_DIR"], "effect": true },
+    { "id": "remit", "description": "Sends the vendor's remittance advice for a forwarded payment.", "run": ["node", "neurons/remit.mjs"] },
+    { "id": "reconcile", "description": "Where an unknown is asked about, by invoice id.", "source": true },
+    { "id": "lookup", "description": "Reads the ledger: was it paid?", "run": ["node", "neurons/lookup.mjs"], "env": ["INVOICE_DATA", "DEMO_DIR"] }
+  ],
+  "links": [
+    { "from": "invoices", "to": "match" },
+    { "from": "match", "to": "auto" },
+    { "from": "match", "to": "ask" },
+    { "from": "match", "to": "ask-dual" },
+    { "from": "auto", "to": "pay" },
+    { "from": "ask", "to": "controller" },
+    { "from": "controller", "to": "pay" },
+    { "from": "ask-dual", "to": "dual-controller" },
+    { "from": "ask-dual", "to": "cfo" },
+    { "from": "dual-controller", "to": "dual" },
+    { "from": "cfo", "to": "dual" },
+    { "from": "dual", "to": "pay" },
+    { "from": "pay", "to": "remit" },
+    { "from": "reconcile", "to": "lookup" }
+  ]
+}

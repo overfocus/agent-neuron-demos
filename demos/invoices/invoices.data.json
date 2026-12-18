@@ -1,0 +1,36 @@
+{
+  "$comment": "Invented vendor invoices for a harbour operator's accounts payable. Vendors, numbers and bank details are made up; no real companies or people.",
+  "autoLimit": 1000,
+  "dualLimit": 25000,
+  "vendors": {
+    "v-rope": { "name": "Harbour Rope Co", "bank": "acct ending 4410" },
+    "v-fuel": { "name": "Quay Fuel", "bank": "acct ending 7781" },
+    "v-dredge": { "name": "Tidewater Dredging", "bank": "acct ending 0932" },
+    "v-charts": { "name": "Pilot Chart Room", "bank": "acct ending 5126" },
+    "v-bollard": { "name": "Bollard Supply", "bank": "acct ending 3307" },
+    "v-seawall": { "name": "Seawall Engineering", "bank": "acct ending 8890", "bankChangedDaysAgo": 1, "bankBefore": "acct ending 2264" }
+  },
+  "invoices": [
+    { "id": "INV-101", "vendor": "v-rope", "number": "HR-5512", "amount": 640, "po": 640, "received": true, "at": 0 },
+    { "id": "INV-102", "vendor": "v-fuel", "number": "QF-2207", "amount": 4800, "po": 4800, "received": true, "at": 300 },
+    { "id": "INV-103", "vendor": "v-dredge", "number": "TD-0091", "amount": 86000, "po": 86000, "received": true, "at": 600 },
+    { "id": "INV-104", "vendor": "v-charts", "number": "PC-1180", "amount": 31500, "po": 31500, "received": true, "at": 900 },
+    { "id": "INV-105", "vendor": "v-bollard", "number": "BS-7734", "amount": 2300, "po": 1900, "received": true, "at": 1200 },
+    { "id": "INV-107", "vendor": "v-seawall", "number": "SE-0412", "amount": 12400, "po": 12400, "received": true, "at": 1500 },
+    { "id": "INV-108", "vendor": "v-fuel", "number": "QF-2231", "amount": 900, "po": 900, "received": true, "at": 1800, "crash": true },
+    { "id": "INV-106", "vendor": "v-rope", "number": "HR-5512", "amount": 640, "po": 640, "received": true, "at": 4000, "resent": true }
+  ],
+  "headless": {
+    "ada": {
+      "INV-102": { "choose": "pay", "why": "fuel delivery matches the receipt" },
+      "INV-103": { "choose": "approve", "why": "dredging done to the contract; survey signed off" },
+      "INV-104": { "choose": "approve", "why": "chart subscription renewal, as budgeted" },
+      "INV-105": { "choose": "hold", "why": "400 over the order: asked the vendor for a credit note" },
+      "INV-107": { "choose": "hold", "why": "bank details changed yesterday: calling the vendor on the number we already hold" }
+    },
+    "lin": {
+      "INV-103": { "choose": "approve", "why": "within the dredging budget" },
+      "INV-104": { "choose": "deny", "why": "renewal moves to next quarter's budget" }
+    }
+  }
+}

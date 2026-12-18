@@ -54,6 +54,25 @@ test('refunds: each refund paid once, the stale answer held back, the unknown re
   assert.equal(r.receipts, 5);
 });
 
+test('invoices: small clean ones pay alone, two must approve the large, flags go to a person, a duplicate is paid once, the unknown is reconciled', async () => {
+  const r = await run('invoices');
+  assert.deepEqual(r.ledger.map((p) => p.id).sort(), ['INV-101', 'INV-102', 'INV-103', 'INV-108'], 'INV-104: the CFO denied; 105, 107: held on their flags; 106: the duplicate');
+  assert.deepEqual(r.notPaid.sort(), ['INV-104', 'INV-105', 'INV-106', 'INV-107']);
+  assert.equal(r.refused, 403, 'the CFO may not answer the controller item');
+  assert.deepEqual(r.unknowns, ['INV-108']);
+  assert.match(r.findings[0], /INV-108 WAS paid/);
+  assert.ok(r.remits.some((t) => /INV-106: already paid as INV-101/.test(t)), 'the duplicate is answered with the first payment');
+  assert.ok(r.answers.every((a) => a.why), 'every decision says why');
+});
+
+test('aml: two flags open a case, fewer are cleared on the record, a stale case is withdrawn and its late answer refused', async () => {
+  const r = await run('aml');
+  assert.deepEqual(r.cleared.map((c) => c.customer).sort(), ['cust-1040', 'cust-2231']);
+  assert.equal(r.late, 410);
+  assert.deepEqual(r.reports.sort(), ['cust-3302 (T-03, T-03b)', 'cust-5120 (T-05, T-06)'], 'the new case carries both wires');
+  assert.ok(r.answers.some((a) => a.by === 'kit' && /^close cust-4418/.test(a.text) && a.why), 'cust-4418 closed, with its reason');
+});
+
 test('oncall: the stale ask is withdrawn and its late answer refused', async () => {
   const r = await run('oncall');
   assert.equal(r.late, 410);
