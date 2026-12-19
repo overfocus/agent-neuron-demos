@@ -277,3 +277,65 @@ test('swarm --direct: formations picked during a live run are planned from where
   assert.ok(rows.HI.endSettled >= 0.9, `HI settled ${rows.HI.endSettled}`);
   for (const x of r.rows) assert.ok(!(x.minSep < 1.5), `${x.formation}: closest ${x.minSep}`);
 });
+
+test('brain: a question fans out to every vault and comes back as one answer cited from several; a write is applied by its owner only; a refused write changes nothing', async () => {
+  const { RUNS } = await import('../lib/engine.mjs');
+  const r = await run('brain');
+  assert.equal(r.code, 0);
+  const root = r.root;
+  assert.ok(root.startsWith(RUNS), 'the vaults are under runs/');
+  // 1. one merged answer per question, cited from more than one vault, every vault asked
+  const q1 = r.answers.find((a) => a.id === 'q1');
+  assert.equal(q1.asked, 12);
+  assert.ok(new Set(q1.citations.map((c) => c.vault)).size > 1, JSON.stringify(q1.citations));
+  assert.ok(q1.citations.every((c) => fs.existsSync(path.join(root, c.note))), 'each citation names a real note');
+  assert.equal(r.inputs.q1.calls, 12);
+  // 2. the write is applied by v-3 alone: the trace sends it to that one vault, and the note is there
+  assert.deepEqual(r.write.w1.to, ['v-3']);
+  assert.equal(r.write.w1.kind, 'written');
+  assert.match(fs.readFileSync(path.join(root, 'v-3/quillfeather-0.md'), 'utf8'), /quillfeather ledger/);
+  assert.deepEqual(r.answers.find((a) => a.id === 'q3').citations.map((c) => c.note), ['v-3/quillfeather-0.md'], 'a later question finds the written note');
+  // 3. the refused writes: named in the trace, and no file changed (every other note is as generated)
+  assert.deepEqual([r.write.w2.kind, r.write.w2.reason], ['refused', 'not-owner']);
+  assert.deepEqual([r.write.w3.kind, r.write.w3.reason], ['refused', 'outside-may-write']);
+  assert.ok(!fs.existsSync(path.join(root, '../../escape.md')));
+  const fresh = path.join(RUNS, 'brain-fresh');
+  fs.rmSync(fresh, { recursive: true, force: true });
+  (await import('../demos/brain/demo.mjs')).makeVaults(fresh, 12, 5);
+  const tree = (d) => fs.readdirSync(d, { recursive: true }).filter((f) => f.endsWith('.md')).sort();
+  const was = tree(fresh);
+  assert.deepEqual(tree(root), [...was, 'v-3/quillfeather-0.md'].sort());
+  for (const f of was) assert.equal(fs.readFileSync(path.join(root, f), 'utf8'), fs.readFileSync(path.join(fresh, f), 'utf8'), f);
+  // the trace records both outcomes: the refusals as vault answers
+  const trace = r.files.trace;
+  assert.ok(fs.readFileSync(trace, 'utf8').includes('"reason":"not-owner"') && fs.readFileSync(trace, 'utf8').includes('"reason":"outside-may-write"'));
+  assert.deepEqual(Object.values(r.write).map((w) => w.kind), ['written', 'refused', 'refused']);
+});
+
+test('brain: at 100 vaults a question is 100 calls and the numbers are measured; --peers 3 gives the same answers on three loopback peers and leaves none running', async () => {
+  const local = await run('brain', { flags: ['--vaults', '100'] });
+  assert.equal(local.code, 0);
+  const m = local.measures;
+  assert.equal(m.vaultCallsPerQuestion, 100);
+  assert.equal(m.vaultCallsPerWrite, 1);
+  assert.deepEqual([m.writesApplied, m.writesRefused], [1, 2]);
+  assert.ok(m.answerMsMedian > 0 && m.traceLinesPerQuestion > 200, JSON.stringify(m));
+  const peers = await run('brain', { flags: ['--vaults', '100', '--peers', '3'] });
+  assert.equal(peers.code, 0);
+  const cites = (r) => r.answers.map((a) => [a.id, a.citations.map((c) => c.note)]);
+  assert.deepEqual(cites(peers), cites(local));
+  assert.deepEqual(peers.writes.map((w) => [w.id, w.kind, w.owner]), local.writes.map((w) => [w.id, w.kind, w.owner]));
+  const placed = JSON.parse(fs.readFileSync(path.join(path.dirname(peers.files.network), 'peers.json'), 'utf8')).placement;
+  assert.deepEqual(placed, { 'v-0..v-32': 'p0', 'v-33..v-65': 'p1', 'v-66..v-99': 'p2' });
+  await new Promise((ok) => setTimeout(ok, 500));
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  assert.equal(peers.workers.length, 3);
+  assert.deepEqual(peers.workers.filter((w) => alive(w.pid)), []);
+});
