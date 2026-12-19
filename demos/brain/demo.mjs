@@ -4,6 +4,7 @@
 //   npm run demo brain -- --vaults 100          (or 1000)
 //   npm run demo brain -- --peers 3             the vaults placed by range on 3 loopback peers (one machine)
 //   npm run demo brain -- --bench               12, 100 and 1,000 vaults: the measured numbers
+//   npm run demo brain -- --salience            three vaults on journals, the same question twice a day apart: the notes run 1 used rank higher
 //   npm run demo brain -- --record <dir>        real runs kept as files for the site: viewer scenarios (12 and 100 vaults) and brain.json (see record())
 //
 // A vault is an Obsidian-style folder of markdown notes with [[wikilinks]]. Each
@@ -16,9 +17,8 @@
 // own, a path outside what the file's `may.write` declares), and the trace records
 // both. There is no shared writable store and nothing to merge.
 //
-// Not here: salience. SPEC 4.5's ground is deposited by a reply and read only by a
-// draw between a neuron's links; a neuron cannot read it, so a later question
-// cannot rank by it. That is the engine's to add (see the report), not a proxy here.
+// Salience is `--salience` (neurons/vault-journal.mjs, salience.mjs): three vaults, each its owner's peer with
+// a journal (agent-neuron decision 0035, v0.19.0 or later); a vault ranks by what its own journal says it used.
 //
 // The data is invented: eight made-up topics and the vaults and notes drawn from --seed.
 import { randomBytes } from 'node:crypto';
@@ -30,6 +30,7 @@ import { fileURLToPath } from 'node:url';
 import { ENGINE, ensureEngine, runDir } from '../../lib/engine.mjs';
 import { startPeer, writePeers } from '../../lib/peers.mjs';
 import { startRun } from '../../lib/run.mjs';
+import * as memory from './salience.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,7 +38,7 @@ export const meta = {
   name: 'brain',
   title: 'The brain: many owned vaults, one merged cited answer',
   about: 'A brain made of vaults of markdown notes, each owned by a neuron: a question fans out and comes back as one cited answer; a write goes to the one vault that owns the note, which applies or refuses it.',
-  variants: ['--vaults <n>', '--peers <n>', '--bench', '--seed <n>', '--record <dir>'],
+  variants: ['--vaults <n>', '--peers <n>', '--salience', '--bench', '--seed <n>', '--record <dir>'],
 };
 
 // Invented material: each topic has its own nouns; a vault leans on two topics.
@@ -282,6 +283,7 @@ export async function main({ say = console.log, flags = [] } = {}) {
   };
   if (!Number.isInteger(o.vaults) || o.vaults < 2) throw new Error('--vaults is a whole number, at least 2');
   if (!Number.isInteger(o.peers) || o.peers < 0 || o.peers > o.vaults) throw new Error('--peers is a whole number of peers (0: none), no more than the vaults');
+  if (flags.includes('--salience')) return memory.main({ say });
   if (flags.includes('--record')) return record(path.resolve(flag(flags, 'record', '')), o, say);
   if (flags.includes('--bench')) return bench(o, say);
   say(`brain: ${o.vaults} invented vaults under runs/, one counted entry of one shared program`);
@@ -437,5 +439,6 @@ async function record(dir, o, say) {
     ...readRun(p),
     bench: rows,
   });
+  gz('brain-salience.json', { engine: engineVersion(), ...(await memory.series()) });
   return { code: 0, files: made };
 }
