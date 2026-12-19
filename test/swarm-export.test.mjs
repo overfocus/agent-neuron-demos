@@ -167,13 +167,14 @@ function mountPlayer({ search = '', hash = '', run = {} } = {}) {
   const el = (id) =>
     (els[id] ??= { id, style: {}, dataset: {}, textContent: '', value: '', classList: { toggle: noop, add: noop }, setAttribute: noop, getAttribute: noop, appendChild: noop, replaceChildren: noop, getContext: () => new Proxy({}, { get: () => () => ({ addColorStop: noop }) }), getBoundingClientRect: () => ({ width: 100, height: 100, left: 0, top: 0 }), setPointerCapture: noop, children: [] });
   const sent = [];
-  const parent = { postMessage: (m) => sent.push(m) };
+  const parent = { postMessage: (m, to) => (sent.push(m), told.push(to)) };
+  const told = [];
   const listeners = {};
   const raf = [];
   const win = {
     parent,
     document: { getElementById: el, createElement: (t) => el(`new-${t}`), body: el('body') },
-    location: { search, hash },
+    location: { search, hash, origin: 'https://site.test' },
     performance: { now: () => 0 },
     devicePixelRatio: 1,
     console,
@@ -181,11 +182,11 @@ function mountPlayer({ search = '', hash = '', run = {} } = {}) {
     addEventListener: (t, f) => (listeners[t] = f),
   };
   win.window = win;
-  const ctx = vm.createContext({ ...win, atob, URLSearchParams, Int16Array, Uint8Array, Math, Number, Infinity, Array, String, RUN: { ...run, n: 2, tick: 200, frames: [0, 1, 2].map((k) => frameLine(k + 1, [10 * k, 0, 100, 0, 0, 0, 20, 0, 100, 0, 0, 0], { cam: { eye: [0, -30, 10], look: [10, 0, 10], fov: 50 } })) } });
+  const ctx = vm.createContext({ ...win, atob, URL, URLSearchParams, Int16Array, Uint8Array, Math, Number, Infinity, Array, String, RUN: { ...run, n: 2, tick: 200, frames: [0, 1, 2].map((k) => frameLine(k + 1, [10 * k, 0, 100, 0, 0, 0, 20, 0, 100, 0, 0, 0], { cam: { eye: [0, -30, 10], look: [10, 0, 10], fov: 50 } })) } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'demos/swarm/viewer.js'), 'utf8'), ctx);
-  const send = (data, source = parent) => listeners.message({ source, data });
+  const send = (data, source = parent, origin = 'https://site.test') => listeners.message({ source, origin, data });
   const frame = () => raf.shift()(100);
-  return { sent, els, send, frame, parent, ctx };
+  return { told, sent, els, send, frame, parent, ctx };
 }
 
 test('follow: {type: "follow", id} from the parent picks that drone and chases it, null goes back to the camera before; others are ignored', () => {
@@ -255,4 +256,26 @@ test('events stream: every error and drop of an unsampled drone is kept, whateve
   await readStream(file, { write: (l) => out.push(JSON.parse(l)) }, { sample: 3, key: 'shape' });
   fs.rmSync(dir, { recursive: true });
   assert.deepEqual(out.map((e) => e.type), ['drop', 'error']);
+});
+
+test('host: messages are taken from the parent at its origin only, and sent to that origin, never \'*\'; ?host= names another', () => {
+  const clockAt = (p, t) => (p.send({ type: 'clock', t, playing: false, rate: 1 }), p.frame(), Math.floor(p.ctx.RUN.debug.tau));
+  const own = mountPlayer({ run: { debug: {} } });
+  assert.deepEqual(own.told, ['https://site.test'], 'ready goes to the player\'s own origin');
+  own.send({ type: 'clock', t: 400, playing: false, rate: 1 }, own.parent, 'https://evil.test');
+  own.frame();
+  assert.equal(Math.floor(own.ctx.RUN.debug.tau), 0, 'a clock from another origin is ignored');
+  own.send({ type: 'neuron-select', id: 'd-1' }, own.parent, 'https://evil.test');
+  own.frame();
+  assert.equal(own.els.body.dataset.picked, undefined, 'so is a pick');
+  assert.equal(clockAt(own, 400), 1, 'the same message from the parent\'s origin is followed');
+  own.send({ type: 'neuron-select', id: 'd-1' });
+  own.send({ type: 'follow', id: null });
+  assert.ok(own.told.every((o) => o === 'https://site.test'));
+  const other = mountPlayer({ search: '?host=https://show.test/page?x=1', run: { debug: {} } });
+  assert.deepEqual(other.told, ['https://show.test']);
+  other.send({ type: 'clock', t: 400, playing: false, rate: 1 });
+  other.frame();
+  assert.equal(Math.floor(other.ctx.RUN.debug.tau), 0, 'with ?host=, the player\'s own origin is no longer the host');
+  assert.equal(clockAt({ ...other, send: (d) => other.send(d, other.parent, 'https://show.test') }, 400), 1);
 });

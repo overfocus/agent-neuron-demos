@@ -546,6 +546,15 @@ function swarmPlayer(RUN) {
   // The run's clock (ms, the stream events' axis) at frame k: frame 0 at RUN.t0 (the file's, else its tick number times the tick).
   const q = new URLSearchParams(location.search);
   const embed = q.get('embed') === '1';
+  // The page that holds this one: messages are taken from it and sent to it only at this origin, its own by default
+  // (?host=<origin> when the embedder is another site). shortcut: an opaque origin (a file) is sent to '*', its messages still checked.
+  let hostOrigin = location.origin;
+  try {
+    if (q.has('host')) hostOrigin = new URL(q.get('host')).origin;
+  } catch {
+    console.warn('?host is not an origin: the player\'s own is used');
+  }
+  const tellHost = (m) => window.parent.postMessage(m, hostOrigin === 'null' ? '*' : hostOrigin);
   // The drones drawn by the graphics card (swarmGL), on a canvas under this one, which draws only what is over them
   // (the picked drone's ring, the camera drone). ?gl=0, or no WebGL2: all of it on this one, in 2D.
   let glr = null;
@@ -572,7 +581,7 @@ function swarmPlayer(RUN) {
     tau = k;
     following = false;
     if (synced) reanchor();
-    if (held && !embed) window.parent.postMessage({ type: 'clock-seek', t: msOf(k) }, '*');
+    if (held && !embed) tellHost({ type: 'clock-seek', t: msOf(k) });
   }
   let playing = true;
   let speed = 1;
@@ -975,7 +984,7 @@ function swarmPlayer(RUN) {
     const was = cam.chase;
     if (cam.chase && back && before) Object.assign(cam, before);
     cam.chase = false;
-    if (was && tell && held) window.parent.postMessage({ type: 'follow', id: null }, '*');
+    if (was && tell && held) tellHost({ type: 'follow', id: null });
     before = null;
     if ($('chase')) $('chase').textContent = '';
   }
@@ -983,10 +992,10 @@ function swarmPlayer(RUN) {
     picked = i;
     if (i < 0) endChase();
     document.body.dataset.picked = i >= 0 ? idOf(i) : '';
-    if (tell && held) window.parent.postMessage({ type: 'neuron-select', id: i >= 0 ? idOf(i) : null }, '*');
+    if (tell && held) tellHost({ type: 'neuron-select', id: i >= 0 ? idOf(i) : null });
   }
   addEventListener('message', (e) => {
-    if (!held || e.source !== window.parent) return;
+    if (!held || e.source !== window.parent || e.origin !== hostOrigin) return;
     const d = e.data;
     if (d?.type === 'neuron-select') pick(d.id === null ? -1 : indexOf(d.id), false);
     else if (d?.type === 'follow') {
@@ -1007,7 +1016,7 @@ function swarmPlayer(RUN) {
   });
   // Listening now (the run's frames are in): the page that holds the player may have spoken while
   // they loaded, so it is asked to say again where the clock is, what is picked and what is followed.
-  if (held) window.parent.postMessage({ type: 'ready' }, '*');
+  if (held) tellHost({ type: 'ready' });
 
   // Drag to orbit, pinch or wheel to come nearer, tap to pick a drone. Any of them takes the camera
   // from the camera drone and from the chase.
