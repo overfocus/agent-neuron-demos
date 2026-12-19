@@ -339,3 +339,31 @@ test('brain: at 100 vaults a question is 100 calls and the numbers are measured;
   assert.equal(peers.workers.length, 3);
   assert.deepEqual(peers.workers.filter((w) => alive(w.pid)), []);
 });
+
+test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the 2D pictures, read off real runs', async () => {
+  const { RUNS } = await import('../lib/engine.mjs');
+  const { gunzipSync } = await import('node:zlib');
+  const dir = path.join(RUNS, 'brain-record-test');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const r = await run('brain', { flags: ['--record', dir] });
+  assert.equal(r.code, 0);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['brain-100.json.gz', 'brain-12.json.gz', 'brain.json']);
+  for (const n of [12, 100]) {
+    const s = JSON.parse(gunzipSync(fs.readFileSync(path.join(dir, `brain-${n}.json.gz`))));
+    const vaults = s.network.neurons.filter((x) => /^v-\d+$/.test(x.id));
+    assert.equal(vaults.length, n);
+    assert.ok(s.network.neurons.every((x) => x.at), 'every neuron is placed');
+    const ids = new Set(s.network.neurons.map((x) => x.id));
+    assert.ok(s.events.length > 0 && s.events.every((e) => !e.from || ids.has(e.from)), 'events name neurons the network has');
+  }
+  const j = JSON.parse(fs.readFileSync(path.join(dir, 'brain.json'), 'utf8'));
+  assert.match(j.engine, /^neuron-engine \d/);
+  assert.equal(j.vaults.length, 12);
+  assert.deepEqual([...new Set(j.vaults.map((v) => v.peer))], ['p0', 'p1', 'p2']);
+  const have = new Set(j.notes.map((n) => n.id));
+  assert.ok(j.links.length > 0 && j.links.every((l) => have.has(l.from) && l.exists === have.has(l.to)));
+  assert.equal(j.questions.length, 5);
+  for (const q of j.questions) assert.ok(q.cited.every((c) => have.has(c.note)) && q.asked === 12, q.id);
+  assert.deepEqual(j.writes.map((w) => [w.id, w.result, w.reason]), [['w1', 'applied', null], ['w2', 'refused', 'not-owner'], ['w3', 'refused', 'outside-may-write']]);
+  assert.deepEqual(j.bench.map((b) => [b.vaults, b.peers]), [[12, 0], [100, 0], [1000, 0], [1000, 4]]);
+});
