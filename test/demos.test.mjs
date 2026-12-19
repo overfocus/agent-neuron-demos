@@ -347,7 +347,7 @@ test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the
   fs.rmSync(dir, { recursive: true, force: true });
   const r = await run('brain', { flags: ['--record', dir] });
   assert.equal(r.code, 0);
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['brain-100.json.gz', 'brain-12.json.gz', 'brain.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['brain-100.json.gz', 'brain-12.json.gz', 'brain-salience.json', 'brain.json']);
   for (const n of [12, 100]) {
     const s = JSON.parse(gunzipSync(fs.readFileSync(path.join(dir, `brain-${n}.json.gz`))));
     const vaults = s.network.neurons.filter((x) => /^v-\d+$/.test(x.id));
@@ -371,4 +371,15 @@ test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the
   for (const q of j.questions) assert.ok(q.cited.every((c) => have.has(c.note)) && q.asked === 12, q.id);
   assert.deepEqual(j.writes.map((w) => [w.id, w.result, w.reason]), [['w1', 'applied', null], ['w2', 'refused', 'not-owner'], ['w3', 'refused', 'outside-may-write']]);
   assert.deepEqual(j.bench.map((b) => [b.vaults, b.peers]), [[12, 0], [100, 0], [1000, 0], [1000, 4]]);
+  // the memory that fades: real runs on days 0, 1, 2, 4, 7, 14, 30, each note's salience read off the journals
+  const s = JSON.parse(fs.readFileSync(path.join(dir, 'brain-salience.json'), 'utf8'));
+  assert.deepEqual(s.runs.map((x) => x.day), [0, 1, 2, 4, 7, 14, 30]);
+  assert.equal(s.runs[0].salience.length, 12);
+  assert.ok(s.runs[0].salience.every((x) => x.salience === 0), 'day 0 starts cold');
+  const at = (day, note) => s.runs.find((x) => x.day === day).salience.find((x) => x.vault === 'quayside' && x.note === note).salience;
+  const [d2, d4, d7, d14, d30] = [2, 4, 7, 14, 30].map((d) => at(d, 'notes/mooring-rules.md'));
+  assert.ok(d2 > d4 && d4 > d7 && d7 > d14 && d14 > d30 && d30 < d2 / 8, 'an unused note fades');
+  const order = (day) => s.runs.find((x) => x.day === day).questions[0].ranking.map((c) => `${c.vault}/${c.note}`);
+  assert.notDeepEqual(order(1), order(0));
+  assert.deepEqual(order(30), order(0), 'a month on, the cold ranking is back');
 });
