@@ -159,7 +159,8 @@ test('chase camera: the heading eases the short way round, never past the target
   assert.ok(player.swarmEase(3.0, -3.0, 0.1) > 3.0);
 });
 
-test('follow: {type: "follow", id} from the parent picks that drone and chases it, null goes back to the camera before; others are ignored', () => {
+/** The player (viewer.js) in a stub page held by a parent: its messages, its elements, and a way to step its frames. */
+function mountPlayer({ search = '', hash = '', run = {} } = {}) {
   const noop = () => {};
   const els = {};
   const el = (id) =>
@@ -171,7 +172,7 @@ test('follow: {type: "follow", id} from the parent picks that drone and chases i
   const win = {
     parent,
     document: { getElementById: el, createElement: (t) => el(`new-${t}`), body: el('body') },
-    location: { search: '', hash: '' },
+    location: { search, hash },
     performance: { now: () => 0 },
     devicePixelRatio: 1,
     console,
@@ -179,10 +180,15 @@ test('follow: {type: "follow", id} from the parent picks that drone and chases i
     addEventListener: (t, f) => (listeners[t] = f),
   };
   win.window = win;
-  const ctx = vm.createContext({ ...win, atob, URLSearchParams, Int16Array, Uint8Array, Math, Number, Infinity, Array, String, RUN: { n: 2, tick: 200, frames: [0, 1, 2].map((k) => frameLine(k + 1, [10 * k, 0, 100, 0, 0, 0, 20, 0, 100, 0, 0, 0], { cam: { eye: [0, -30, 10], look: [10, 0, 10], fov: 50 } })) } });
+  const ctx = vm.createContext({ ...win, atob, URLSearchParams, Int16Array, Uint8Array, Math, Number, Infinity, Array, String, RUN: { ...run, n: 2, tick: 200, frames: [0, 1, 2].map((k) => frameLine(k + 1, [10 * k, 0, 100, 0, 0, 0, 20, 0, 100, 0, 0, 0], { cam: { eye: [0, -30, 10], look: [10, 0, 10], fov: 50 } })) } });
   vm.runInContext(fs.readFileSync(path.join(ROOT, 'demos/swarm/viewer.js'), 'utf8'), ctx);
   const send = (data, source = parent) => listeners.message({ source, data });
   const frame = () => raf.shift()(100);
+  return { sent, els, send, frame, parent, ctx };
+}
+
+test('follow: {type: "follow", id} from the parent picks that drone and chases it, null goes back to the camera before; others are ignored', () => {
+  const { sent, els, send, frame } = mountPlayer();
   const body = els.body;
   assert.equal(JSON.stringify(sent.splice(0)), JSON.stringify([{ type: 'ready' }]), 'held, it says it is listening once its frames are in');
   frame();
@@ -225,4 +231,16 @@ test('viz hint: says viz should follow an agent and call it a drone; export-refr
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('#t=<s> lands on the frame a clock message of s*1000 does, whatever the run\'s t0', () => {
+  const at = ({ hash, clock }) => {
+    const p = mountPlayer({ hash, run: { t0: 200, debug: {} } });
+    if (clock !== undefined) p.send({ type: 'clock', t: clock, playing: false, rate: 1 });
+    p.frame();
+    return Math.floor(p.ctx.RUN.debug.tau);
+  };
+  assert.equal(at({ clock: 400 }), 1, 'frame 0 is at t0 = 200 ms');
+  assert.equal(at({ hash: '#t=0.4' }), 1);
+  assert.equal(at({ hash: '#t=0' }), 0, 'before the first frame: the first');
 });

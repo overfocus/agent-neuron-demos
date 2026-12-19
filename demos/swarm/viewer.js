@@ -1111,7 +1111,7 @@ function swarmPlayer(RUN) {
   const want = new URLSearchParams(location.hash.slice(1));
   for (const [key, v] of q) if (!want.has(key)) want.set(key, v);
   if (embed) for (const id of ['bar', 'direct']) $(id).style.display = 'none';
-  if (want.has('t') && !RUN.live) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000) / RUN.tick));
+  if (want.has('t') && !RUN.live) tau = Math.max(0, Math.min(F.length - 1, (Number(want.get('t')) * 1000 - msOf(0)) / RUN.tick)); // on the clock's axis, as a clock message's t is
   {
     // Open already framed on that moment's formation.
     const f = fit[Math.floor(tau)] ?? fit.find(Boolean);
