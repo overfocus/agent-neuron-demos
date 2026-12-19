@@ -27,7 +27,7 @@ import { readJournal } from './journal.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DAY = 86400000;
-/** A half-life of about eight days (decision 0035): a month leaves about a fifteenth of a trail. */
+/** A half-life of about eight days (decision 0035): a month leaves about a thirteenth of a trail. */
 export const EVAPORATE = 1e-6;
 
 // Invented notes. Each vault has a note the question finds best (the tide tables, the slip log, the lamp log) and,
@@ -157,6 +157,7 @@ export async function session(f, dir, questions, { gap = 1500 } = {}) {
   } finally {
     stop();
     process.off('exit', stop);
+    await Promise.all(workers.map((w) => w.done)); // a killed peer lets go of its journal's lock before the next touches it
   }
 }
 
@@ -173,7 +174,7 @@ function read(trace, questions) {
         id: q.id,
         q: q.q,
         ranking: final.citations.map((c) => ({ ...c, ...vaults.find((v) => v.vault === c.vault).hits.find((h) => h.note === c.note) })),
-        touched: vaults.filter((v) => v.place).map((v) => ({ vault: v.vault, note: v.place })),
+        touched: vaults.filter((v) => v.place).map((v) => ({ vault: v.vault, note: v.place })), // the place each vault asked its engine to deposit on
       };
     }),
   };

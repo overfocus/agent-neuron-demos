@@ -5,7 +5,8 @@
 //   npm run demo brain -- --peers 3             the vaults placed by range on 3 loopback peers (one machine)
 //   npm run demo brain -- --bench               12, 100 and 1,000 vaults: the measured numbers
 //   npm run demo brain -- --salience            three vaults on journals, the same question twice a day apart: the notes run 1 used rank higher
-//   npm run demo brain -- --record <dir>        real runs kept as files for the site: viewer scenarios (12 and 100 vaults) and brain.json (see record())
+//                                               (its own three vaults: --vaults, --seed and --record do not apply)
+//   npm run demo brain -- --record <dir>        real runs kept as files for the site: viewer scenarios (12 and 100 vaults), brain.json, brain-100.json and brain-salience.json (see record())
 //
 // A vault is an Obsidian-style folder of markdown notes with [[wikilinks]]. Each
 // is owned by one neuron `v-<i>` (the copies of one counted entry `v`, agent-neuron

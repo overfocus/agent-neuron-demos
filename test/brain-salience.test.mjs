@@ -19,7 +19,7 @@ test('brain --salience: the second run ranks by the trail the first left, aged a
   // run 2 differs, and in the way the trail says: the notes run 1's questions found rise, the others keep their place
   assert.notDeepEqual(order(b), order(a));
   const rank = (x, note) => order(x).indexOf(note);
-  for (const note of ['quayside/notes/mooring-rules.md', 'boatyard/notes/mooring-cradles.md']) assert.ok(rank(b, note) < rank(a, note), `${note} rose`);
+  for (const note of ['quayside/notes/mooring-rules.md', 'boatyard/notes/mooring-cradles.md']) assert.ok(rank(b, note) >= 0 && rank(b, note) < rank(a, note), `${note} rose`);
   assert.equal(order(b)[0], 'quayside/notes/mooring-rules.md');
   assert.deepEqual(order(b).filter((n) => n.startsWith('lighthouse')), order(a).filter((n) => n.startsWith('lighthouse')));
   // each score is the text times one plus the salience; the salience is what the journals held, aged: three deposits a day old
