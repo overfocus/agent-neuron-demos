@@ -341,7 +341,9 @@ function place(neurons) {
 function scenario(r, title) {
   const t = JSON.parse(fs.readFileSync(r.files.trace, 'utf8'));
   const network = { name: t.demo ?? 'brain', description: t.description ?? '', neurons: place(t.neurons ?? []), links: t.links ?? [] };
-  return { title, network, events: (t.events ?? []).map(slim), autoplay: true };
+  // The viewer needs a `swarm` hint to play a scenario: the switchboard is the hub and an item is coloured by its input id.
+  const swarm = { hub: 'brain', key: 'id', item: 'id', keys: Object.keys(r.inputs) };
+  return { title, network, swarm, events: (t.events ?? []).map(slim), autoplay: true };
 }
 
 const noteTitle = (file) => (fs.readFileSync(file, 'utf8').match(/^# (.*)$/m) ?? [])[1] ?? path.basename(file);
