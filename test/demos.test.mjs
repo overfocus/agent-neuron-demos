@@ -358,6 +358,11 @@ test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the
   }
   const j = JSON.parse(fs.readFileSync(path.join(dir, 'brain.json'), 'utf8'));
   assert.match(j.engine, /^neuron-engine \d/);
+  for (const n of [12, 100]) {
+    const s = JSON.parse(gunzipSync(fs.readFileSync(path.join(dir, `brain-${n}.json.gz`))));
+    const row = j.bench.find((b) => b.vaults === n && !b.peers);
+    assert.equal(s.events.length, row.traceLines, `the ${n}-vault scenario holds every trace line, none dropped or invented`);
+  }
   assert.equal(j.vaults.length, 12);
   assert.deepEqual([...new Set(j.vaults.map((v) => v.peer))], ['p0', 'p1', 'p2']);
   const have = new Set(j.notes.map((n) => n.id));

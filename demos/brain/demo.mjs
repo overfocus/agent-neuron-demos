@@ -284,7 +284,11 @@ export async function main({ say = console.log, flags = [] } = {}) {
   if (!Number.isInteger(o.vaults) || o.vaults < 2) throw new Error('--vaults is a whole number, at least 2');
   if (!Number.isInteger(o.peers) || o.peers < 0 || o.peers > o.vaults) throw new Error('--peers is a whole number of peers (0: none), no more than the vaults');
   if (flags.includes('--salience')) return memory.main({ say });
-  if (flags.includes('--record')) return record(path.resolve(flag(flags, 'record', '')), o, say);
+  if (flags.includes('--record')) {
+    const dir = flag(flags, 'record', '');
+    if (!dir || dir.startsWith('--')) throw new Error('--record names a directory: npm run demo brain -- --record runs/brain-record');
+    return record(path.resolve(dir), o, say);
+  }
   if (flags.includes('--bench')) return bench(o, say);
   say(`brain: ${o.vaults} invented vaults under runs/, one counted entry of one shared program`);
   const r = await once(o, say);
@@ -381,7 +385,6 @@ export function readRun(r) {
   const trace = JSON.parse(fs.readFileSync(r.files.trace, 'utf8'));
   const sent = {};
   for (const e of trace.events) if (e.type === 'signal' && e.from === 'ask') sent[e.payload.data.id] = e;
-  const byTrace = Object.fromEntries(Object.values(sent).map((e) => [e.trace, e.payload.data]));
   const questions = [];
   const writes = [];
   for (const [id, e] of Object.entries(sent)) {
@@ -393,8 +396,9 @@ export function readRun(r) {
       const final = mine.find((x) => x.type === 'answer' && x.from === 'brain' && x.payload.data.kind === 'answer').payload.data;
       questions.push({ ...base, q: d.q, asked: final.asked, answered: hits.map((h) => ({ vault: h.from, hits: h.payload.data.hits.length })).filter((h) => h.hits), cited: final.citations, ms: r.inputs[id].ms });
     } else {
-      const a = mine.find((x) => x.type === 'answer' && /^v-\d+$/.test(x.from)).payload.data;
-      writes.push({ ...base, vault: d.vault, note: d.note, result: a.kind === 'written' ? 'applied' : 'refused', reason: a.reason ?? null, why: a.why ?? null, owner: mine.find((x) => x.type === 'answer' && /^v-\d+$/.test(x.from)).from, ms: r.inputs[id].ms });
+      const ans = mine.find((x) => x.type === 'answer' && /^v-\d+$/.test(x.from));
+      const a = ans.payload.data;
+      writes.push({ ...base, vault: d.vault, note: d.note, result: a.kind === 'written' ? 'applied' : 'refused', reason: a.reason ?? null, why: a.why ?? null, owner: ans.from, ms: r.inputs[id].ms });
     }
   }
   return { questions, writes };
