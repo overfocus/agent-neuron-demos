@@ -3,6 +3,7 @@
 // export of a real small run against the engine.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import zlib from 'node:zlib';
@@ -10,7 +11,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { RUNS } from '../lib/engine.mjs';
 import { vizHint } from '../demos/swarm/demo.mjs';
-import { framesFile, refreshExport, slimEvent, slimFrame } from '../demos/swarm/export.mjs';
+import { framesFile, readStream, refreshExport, slimEvent, slimFrame } from '../demos/swarm/export.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const player = vm.createContext({ ReadableStream, Response, Blob, DecompressionStream, atob, URLSearchParams, Int16Array, Uint8Array });
@@ -243,4 +244,15 @@ test('#t=<s> lands on the frame a clock message of s*1000 does, whatever the run
   assert.equal(at({ clock: 400 }), 1, 'frame 0 is at t0 = 200 ms');
   assert.equal(at({ hash: '#t=0.4' }), 1);
   assert.equal(at({ hash: '#t=0' }), 0, 'before the first frame: the first');
+});
+
+test('events stream: every error and drop of an unsampled drone is kept, whatever its reason; its other traffic is not', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'swarm-stream-'));
+  const file = path.join(dir, 'events.jsonl');
+  const line = (type, id, extra = {}) => JSON.stringify({ type, t: 5, id: String(id), from: 'd-1', to: ['world'], ...extra });
+  fs.writeFileSync(file, [line('drop', 1, { reason: 'full' }), line('error', 2, { reason: 'bad' }), line('answer', 3, { replyTo: '1' })].join('\n') + '\n');
+  const out = [];
+  await readStream(file, { write: (l) => out.push(JSON.parse(l)) }, { sample: 3, key: 'shape' });
+  fs.rmSync(dir, { recursive: true });
+  assert.deepEqual(out.map((e) => e.type), ['drop', 'error']);
 });

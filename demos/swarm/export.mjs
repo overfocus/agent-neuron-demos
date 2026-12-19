@@ -137,7 +137,7 @@ export async function readStream(file, out, { sample, key }) {
     let e = null;
     if (m) {
       // A drone's own: only the sample's events (and errors, drops) are read in full.
-      if (Number(m[4]) % sample && !l.includes('"error"') && !l.includes('"late"')) continue;
+      if (Number(m[4]) % sample && m[1] !== 'error' && m[1] !== 'drop') continue;
     }
     e = JSON.parse(l);
     if (e.type === 'quiet' && e.from === 'world') worldCalls += 1;
