@@ -1,0 +1,307 @@
+// The brain: many vaults, each owned by a neuron, one network.
+//
+//   npm run demo brain                          12 vaults: questions, writes, a merged cited answer
+//   npm run demo brain -- --vaults 100          (or 1000)
+//   npm run demo brain -- --peers 3             the vaults placed by range on 3 loopback peers (one machine)
+//   npm run demo brain -- --bench               12, 100 and 1,000 vaults: the measured numbers
+//
+// A vault is an Obsidian-style folder of markdown notes with [[wikilinks]]. Each
+// is owned by one neuron `v-<i>` (the copies of one counted entry `v`, agent-neuron
+// v0.14.0 or later, served by one shared program, `neurons/vault-serve.mjs`). The
+// switchboard (`neurons/brain.mjs`) fans a question out to every vault (an answer
+// that names no `to`) and merges what comes back as one gathered call (`gather`,
+// SPEC 5.5): the best notes, each cited by vault and note. A write is one signal to
+// the vault it names (`to`); that vault applies it or refuses it (a note it does not
+// own, a path outside what the file's `may.write` declares), and the trace records
+// both. There is no shared writable store and nothing to merge.
+//
+// Not here: salience. SPEC 4.5's ground is deposited by a reply and read only by a
+// draw between a neuron's links; a neuron cannot read it, so a later question
+// cannot rank by it. That is the engine's to add (see the report), not a proxy here.
+//
+// The data is invented: eight made-up topics and the vaults and notes drawn from --seed.
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ENGINE, ensureEngine, runDir } from '../../lib/engine.mjs';
+import { startPeer, writePeers } from '../../lib/peers.mjs';
+import { startRun } from '../../lib/run.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+export const meta = {
+  name: 'brain',
+  title: 'The brain: many owned vaults, one merged cited answer',
+  about: 'A brain made of vaults of markdown notes, each owned by a neuron: a question fans out and comes back as one cited answer; a write goes to the one vault that owns the note, which applies or refuses it.',
+  variants: ['--vaults <n>', '--peers <n>', '--bench', '--seed <n>'],
+};
+
+// Invented material: each topic has its own nouns; a vault leans on two topics.
+export const TOPICS = {
+  tides: ['harbour', 'ebb', 'mooring', 'spring tide', 'sandbar', 'buoy', 'slipway', 'breakwater'],
+  glass: ['furnace', 'blowpipe', 'annealing', 'cullet', 'lampwork', 'kiln', 'marver', 'pontil'],
+  orchards: ['pruning', 'grafting', 'cider', 'rootstock', 'windfall', 'blossom', 'espalier', 'press'],
+  bridges: ['girder', 'abutment', 'pier', 'span', 'rivet', 'suspension', 'cantilever', 'deck'],
+  lanterns: ['wick', 'shutter', 'tallow', 'lens', 'bracket', 'chimney', 'reflector', 'hook'],
+  beekeeping: ['hive', 'smoker', 'brood', 'swarm', 'honeycomb', 'queen', 'frame', 'nectar'],
+  ferries: ['ramp', 'timetable', 'hawser', 'deckhand', 'crossing', 'ticket', 'berth', 'wake'],
+  clocks: ['escapement', 'pendulum', 'mainspring', 'dial', 'chime', 'balance', 'winding', 'gear'],
+};
+const NAMES = Object.keys(TOPICS);
+
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const flag = (flags, name, d) => {
+  const i = flags.indexOf(`--${name}`);
+  return i >= 0 && flags[i + 1] !== undefined ? flags[i + 1] : d;
+};
+
+const NOTES_PER_VAULT = 4;
+
+/** Write `vaults` invented vaults under `root`: `v-<i>/<topic>-<k>.md`, each linking to a sibling and, now and then, to another vault. */
+export function makeVaults(root, vaults, seed) {
+  const draw = mulberry32(seed);
+  const pick = (a) => a[Math.floor(draw() * a.length)];
+  for (let i = 0; i < vaults; i++) {
+    const own = [NAMES[i % NAMES.length], NAMES[(i * 3 + 1) % NAMES.length]];
+    const dir = path.join(root, `v-${i}`);
+    fs.mkdirSync(dir, { recursive: true });
+    for (let k = 0; k < NOTES_PER_VAULT; k++) {
+      const topic = own[k % 2];
+      const [a, b] = [pick(TOPICS[topic]), pick(TOPICS[topic])];
+      const sibling = `${own[(k + 1) % 2]}-${(k + 1) % NOTES_PER_VAULT}`;
+      const far = `v-${Math.floor(draw() * vaults)}/${NAMES[Math.floor(draw() * NAMES.length)]}-${k % 2 ? 1 : 0}`;
+      const body = [
+        `# ${topic} ${a} ${k}`,
+        '',
+        `Notes on ${topic}: the ${a} matters because of the ${b}, and the keeper of this vault learned it by doing.`,
+        `See also [[${sibling}]] and, from another vault, [[${far}]].`,
+        '',
+      ].join('\n');
+      fs.writeFileSync(path.join(dir, `${topic}-${k}.md`), body);
+    }
+  }
+}
+
+/** The network file: a source, the switchboard, and the vaults as the copies of one counted entry. */
+export function network({ vaults, dir }) {
+  const vaultFile = path.join(dir, 'vault.neuron.json');
+  fs.writeFileSync(
+    vaultFile,
+    JSON.stringify(
+      {
+        version: '0.15',
+        description: 'A vault: a folder of markdown notes it owns. It answers a question from its own notes and applies or refuses a write to them. One shared program holds every vault, each by its id.',
+        serve: ['node', path.join(HERE, 'neurons', 'vault-serve.mjs'), 'vaults'],
+        share: true,
+        effect: true,
+        timeout: 10000,
+        may: { read: ['vaults'], write: ['vaults'] },
+      },
+      null,
+      2,
+    ),
+  );
+  return {
+    version: '0.15',
+    name: 'brain',
+    description: `${vaults} vaults, each owned by a neuron. A question goes to every vault and comes back as one cited answer; a write goes to the one vault it names.`,
+    neurons: [
+      { id: 'ask', description: 'Where questions and writes enter.', source: true },
+      {
+        id: 'brain',
+        description: 'Sends a question to every vault, a write to the vault it names, and merges the answers into one cited answer.',
+        serve: ['node', path.join(HERE, 'neurons', 'brain.mjs')],
+        gather: true,
+        within: 20000,
+        maxHops: 4,
+      },
+      { id: 'v', neuron: 'vault.neuron.json', count: vaults, maxHops: 4 },
+    ],
+    links: [
+      { from: 'ask', to: 'brain' },
+      { from: 'brain', to: 'v', group: true },
+      { from: 'v', to: 'brain', group: true },
+    ],
+  };
+}
+
+/** The ranges of vaults a peer each holds, as placement keys: `v-0..v-3`, or `v-7` for one. */
+export function placement(vaults, peers) {
+  const out = {};
+  for (let k = 0; k < peers; k++) {
+    const a = Math.floor((k * vaults) / peers);
+    const b = Math.floor(((k + 1) * vaults) / peers) - 1;
+    out[a === b ? `v-${a}` : `v-${a}..v-${b}`] = `p${k}`;
+  }
+  return out;
+}
+
+const QUESTIONS = ['tides harbour mooring', 'clocks escapement pendulum', 'beekeeping hive swarm', 'bridges girder span'];
+
+/** The inputs: questions, a write that is applied and a question that finds it, and the refused writes. */
+export function script(vaults, gap) {
+  const lines = [];
+  const add = (payload) => lines.push({ at: lines.length * gap, source: 'ask', payload });
+  QUESTIONS.slice(0, 2).forEach((q, i) => add({ kind: 'ask', id: `q${i + 1}`, q }));
+  const mine = Math.min(3, vaults - 1);
+  const other = (mine + 1) % vaults;
+  add({ kind: 'write', id: 'w1', vault: `v-${mine}`, note: `v-${mine}/quillfeather-0.md`, text: `# quillfeather\n\nA note about the quillfeather ledger, added to this vault by its owner. See [[v-${mine}/tides-0]].\n` });
+  add({ kind: 'ask', id: 'q3', q: 'quillfeather ledger' });
+  // refused: v-<mine> is told to write a note that v-<other> owns, and one outside the vaults.
+  add({ kind: 'write', id: 'w2', vault: `v-${mine}`, note: `v-${other}/tides-0.md`, text: '# overwritten\n' });
+  add({ kind: 'write', id: 'w3', vault: `v-${mine}`, note: `v-${mine}/../../escape.md`, text: '# escaped\n' });
+  QUESTIONS.slice(2).forEach((q, i) => add({ kind: 'ask', id: `q${i + 4}`, q }));
+  return lines;
+}
+
+/** What a run did, read off its trace: per input (a trace each), its answer, its calls, its lines and its time. */
+export function summarize(trace, { vaults }) {
+  const inputs = {}; // input id -> {trace, t0, lines, calls, to}
+  for (const e of trace.events) {
+    const d = e.payload?.data;
+    if (e.type === 'signal' && e.from === 'ask') inputs[d.id] = { id: d.id, kind: d.kind, trace: e.trace, t0: e.t, lines: 0, calls: 0 };
+  }
+  const byTrace = Object.fromEntries(Object.values(inputs).map((i) => [i.trace, i]));
+  const answers = [];
+  const writes = [];
+  for (const e of trace.events) {
+    const i = byTrace[e.trace];
+    if (!i) continue;
+    i.lines += 1;
+    const d = e.payload?.data;
+    if (e.type === 'signal' && e.from === 'brain' && d?.kind === 'write') i.to = e.to; // the one owner the write was sent to
+    if (e.type === 'answer' && /^v-\d+$/.test(e.from)) {
+      i.calls += 1;
+      if (d?.kind === 'written' || d?.kind === 'refused') writes.push({ ...d, owner: e.from, to: i.to, t: e.t });
+    }
+    if (e.type === 'answer' && e.from === 'brain' && d?.kind === 'answer') {
+      answers.push({ ...d, ms: e.t - i.t0 });
+      i.ms = e.t - i.t0;
+    }
+    if (e.type === 'answer' && e.from === 'brain' && d?.kind === 'write') i.write = true;
+  }
+  const write = Object.fromEntries(writes.map((w) => [w.id, w]));
+  for (const w of writes) inputs[w.id].ms = w.t - inputs[w.id].t0;
+  return { answers, writes, write, inputs, vaults, events: trace.events.length };
+}
+
+function engineVersion() {
+  const r = spawnSync(ENGINE, ['--version'], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : 'unknown';
+}
+
+/** One run of the brain: vaults made, network checked and run. */
+export async function once(o, say) {
+  const dir = runDir(o.peers ? `brain-peers${o.peers}` : 'brain');
+  const root = path.join(dir, 'vaults');
+  makeVaults(root, o.vaults, o.seed);
+  const netFile = path.join(dir, 'brain.network.json');
+  fs.writeFileSync(netFile, JSON.stringify(network({ vaults: o.vaults, dir }), null, 2));
+  const engine = ensureEngine();
+  const chk = spawnSync(engine, ['check', netFile], { encoding: 'utf8' });
+  if (chk.status !== 0) throw new Error(`neuron-engine check refused the network:\n${chk.stdout}${chk.stderr}`);
+  const inFile = path.join(dir, 'inputs.jsonl');
+  const gap = o.gap ?? Math.max(250, o.vaults * 2);
+  fs.writeFileSync(inFile, script(o.vaults, gap).map((l) => JSON.stringify(l)).join('\n') + '\n');
+
+  const workers = [];
+  const stop = () => workers.forEach((w) => w.kill());
+  process.on('exit', stop);
+  let peersFile;
+  try {
+    if (o.peers) {
+      const token = randomBytes(16).toString('hex');
+      for (let k = 0; k < o.peers; k++) workers.push(await startPeer({ engine, name: `p${k}`, cwd: dir, args: ['--serve'], token, log: path.join(dir, `peer-p${k}.log`) }));
+      peersFile = writePeers(path.join(dir, 'peers.json'), {
+        self: 'brain',
+        peers: workers.map((w) => ({ name: w.name, address: `127.0.0.1:${w.port}`, token })),
+        placement: placement(o.vaults, o.peers),
+      });
+      say(`brain: ${o.vaults} vaults placed by range on ${o.peers} peers, all on this machine (${workers.map((w) => `${w.name} :${w.port}`).join(', ')})`);
+    }
+    const started = Date.now();
+    const run = startRun({ name: 'brain', title: `brain: ${o.vaults} vaults`, dir, network: netFile, inputs: inFile, tail: false, peers: peersFile });
+    const { code } = await run.done;
+    const seconds = (Date.now() - started) / 1000;
+    const trace = JSON.parse(fs.readFileSync(run.files.trace, 'utf8'));
+    return { code, seconds, dir, root, files: { network: netFile, trace: run.files.trace }, workers: workers.map((w) => ({ name: w.name, pid: w.child.pid })), ...summarize(trace, o) };
+  } finally {
+    stop();
+    process.off('exit', stop);
+  }
+}
+
+function report(r, say) {
+  for (const q of r.answers) {
+    say(`\n${q.id}: ${q.asked} vaults asked, ${q.vaultsWithHits} had something; one answer, cited from ${new Set(q.citations.map((c) => c.vault)).size} vaults, in ${q.ms} ms:`);
+    for (const c of q.citations) say(`  [${c.note}] ${c.title}`);
+  }
+  say('');
+  for (const w of r.writes) say(`write ${w.id}: sent to ${w.to.join(', ')}; ${w.owner} ${w.kind === 'written' ? `applied it (${w.note})` : `refused it (${w.reason}: ${w.why})`}`);
+}
+
+const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+
+/** The numbers of a run, as the site will show them. */
+export function measures(r) {
+  const qs = Object.values(r.inputs).filter((i) => i.kind === 'ask');
+  const ws = Object.values(r.inputs).filter((i) => i.kind === 'write');
+  return {
+    vaults: r.vaults,
+    questions: qs.length,
+    answerMsMedian: median(qs.map((q) => q.ms)),
+    answerMsMax: Math.max(...qs.map((q) => q.ms)),
+    vaultCallsPerQuestion: median(qs.map((q) => q.calls)),
+    vaultCallsPerWrite: median(ws.map((w) => w.calls)),
+    writesApplied: r.writes.filter((w) => w.kind === 'written').length,
+    writesRefused: r.writes.filter((w) => w.kind === 'refused').length,
+    traceLinesPerQuestion: median(qs.map((q) => q.lines)),
+    traceLinesPerWrite: median(ws.map((w) => w.lines)),
+    traceLines: r.events,
+  };
+}
+
+export async function main({ say = console.log, flags = [] } = {}) {
+  const o = {
+    vaults: Number(flag(flags, 'vaults', 12)),
+    peers: Number(flag(flags, 'peers', 0)),
+    seed: Number(flag(flags, 'seed', 5)),
+    gap: flags.includes('--gap') ? Number(flag(flags, 'gap')) : undefined,
+  };
+  if (!Number.isInteger(o.vaults) || o.vaults < 2) throw new Error('--vaults is a whole number, at least 2');
+  if (!Number.isInteger(o.peers) || o.peers < 0 || o.peers > o.vaults) throw new Error('--peers is a whole number of peers (0: none), no more than the vaults');
+  if (flags.includes('--bench')) return bench(o, say);
+  say(`brain: ${o.vaults} invented vaults under runs/, one counted entry of one shared program`);
+  const r = await once(o, say);
+  report(r, say);
+  const m = measures(r);
+  say(`\n${r.code === 0 ? 'done' : `engine exited ${r.code}`}: ${m.questions} questions, median ${m.answerMsMedian} ms, ${m.vaultCallsPerQuestion} vault calls a question, writes ${m.writesApplied} applied / ${m.writesRefused} refused, ${m.traceLinesPerQuestion} trace lines a question`);
+  return { code: r.code, ...r, measures: m };
+}
+
+/** 12, 100 and 1,000 vaults on this machine, and the numbers. */
+async function bench(o, say) {
+  const rows = [];
+  for (const [vaults, peers] of [[12, 0], [100, 0], [1000, 0], [1000, 4]]) {
+    const r = await once({ ...o, vaults, peers }, () => {});
+    rows.push({ ...measures(r), peers, seconds: r.seconds, code: r.code });
+  }
+  const version = engineVersion();
+  say(`engine: ${version} (everything on one machine; the last row's vaults on 4 loopback peers)`);
+  say(['vaults', 'peers', 'questions', 'median ms', 'max ms', 'vault calls/q', 'writes applied', 'writes refused', 'trace lines/q', 'trace lines/write'].join('\t'));
+  for (const m of rows) say([m.vaults, m.peers, m.questions, m.answerMsMedian, m.answerMsMax, m.vaultCallsPerQuestion, m.writesApplied, m.writesRefused, m.traceLinesPerQuestion, m.traceLinesPerWrite].join('\t'));
+  const out = path.join(runDir('brain-bench'), 'bench.json');
+  fs.writeFileSync(out, JSON.stringify({ engine: version, rows }, null, 2));
+  say(`written to ${out}`);
+  return { code: rows.some((r) => r.code !== 0) ? 1 : 0, engine: version, rows };
+}
