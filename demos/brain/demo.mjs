@@ -420,6 +420,7 @@ async function record(dir, o, say) {
     if (r.code !== 0) throw new Error(`engine exited ${r.code} at ${vaults} vaults`);
     gz(`brain-${vaults}.json.gz`, scenario(r, `The brain: ${vaults} vaults, each owned by a neuron`));
     rows.push({ ...measures(r), peers: 0, seconds: r.seconds });
+    if (vaults === 100) gz('brain-100.json', { v: 1, engine: engineVersion(), seed: o.seed, note: 'invented vaults; the 100-vault run, all on this machine', ...readVaults(r, {}), ...readRun(r) });
   }
   const p = await once({ ...o, vaults: 12, peers: 3 }, () => {});
   if (p.code !== 0) throw new Error(`engine exited ${p.code} on 3 peers`);

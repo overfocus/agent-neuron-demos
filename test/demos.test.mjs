@@ -347,7 +347,7 @@ test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the
   fs.rmSync(dir, { recursive: true, force: true });
   const r = await run('brain', { flags: ['--record', dir] });
   assert.equal(r.code, 0);
-  assert.deepEqual(fs.readdirSync(dir).sort(), ['brain-100.json.gz', 'brain-12.json.gz', 'brain-salience.json', 'brain.json']);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['brain-100.json', 'brain-100.json.gz', 'brain-12.json.gz', 'brain-salience.json', 'brain.json']);
   for (const n of [12, 100]) {
     const s = JSON.parse(gunzipSync(fs.readFileSync(path.join(dir, `brain-${n}.json.gz`))));
     const vaults = s.network.neurons.filter((x) => /^v-\d+$/.test(x.id));
@@ -363,6 +363,13 @@ test('brain --record: viewer scenarios at 12 and 100 vaults and one JSON for the
     const row = j.bench.find((b) => b.vaults === n && !b.peers);
     assert.equal(s.events.length, row.traceLines, `the ${n}-vault scenario holds every trace line, none dropped or invented`);
   }
+  const j100 = JSON.parse(fs.readFileSync(path.join(dir, 'brain-100.json'), 'utf8'));
+  assert.equal(j100.vaults.length, 100);
+  assert.equal(j100.notes.length, 401);
+  assert.ok(j100.vaults.every((v) => v.notes === 4 || v.notes === 5), 'every vault has its notes');
+  assert.equal(j100.questions.length, 5);
+  const have100 = new Set(j100.notes.map((n) => n.id));
+  for (const q of j100.questions) assert.ok(q.asked === 100 && q.cited.length > 0 && q.cited.every((c) => have100.has(c.note)), q.id);
   assert.equal(j.vaults.length, 12);
   assert.deepEqual([...new Set(j.vaults.map((v) => v.peer))], ['p0', 'p1', 'p2']);
   const have = new Set(j.notes.map((n) => n.id));
