@@ -78,7 +78,8 @@ export function network({ mode, agents, k, explore, seed, notebooks }) {
           description:
             'An agent: takes a post up (a note back to the board) or lets it pass. All agents are the same program; only their notebooks differ. ' +
             'It takes a post when its roll (a hash of agent and post) is under its chance: 0.2 + 1.6 × its share of notes on that topic, at most 0.95.',
-          serve: ['node', N('agent.mjs'), id, notebooks],
+          // Broadcast: 16 posts at once (see agent.mjs); the feed: 1.
+          serve: ['node', N('agent.mjs'), id, notebooks, mode === 'broadcast' ? '16' : '1'],
           maxHops: 2,
           may: { read: [HERE, notebooks], write: [notebooks] },
         })),
