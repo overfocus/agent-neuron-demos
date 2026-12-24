@@ -18,8 +18,9 @@
 //             (SPEC 5.5). A gather closes when every call it waits for has ended,
 //             failed ones too, so an echo that comes back alone is a failed try
 //
-// agent-neuron decision 0041 (proposed) asks whether the engine should report
-// ends itself. It would tell the memory what `told` hears, and why a try failed.
+// agent-neuron decision 0041 asked whether the engine should report ends itself. It
+// would tell the memory what `told` hears, and why a try failed. Decided: not built,
+// on what this demo measures.
 //
 // The rule for reading it, fixed before the first run: the memory is a reason to
 // change the engine only if `told` beats `guess`, the best a program does alone, by
