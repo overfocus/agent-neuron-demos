@@ -23,7 +23,8 @@
 // the priority queue is a neuron: neurons/queue.mjs holds a call open for each
 // waiting job and answers them in its own order. What that costs:
 //
-//   - an open call lasts an hour at most (`timeout`, SPEC 2.4), so no job can wait longer;
+//   - an open call lasts a week at most (`timeout`, SPEC 2.4), so no job can wait longer. The queue
+//     has a `silence` of 30 seconds, so a hung queue is still found soon;
 //   - the backlog is in one process: if it dies, every waiting job fails (SPEC 3.2);
 //   - a worker that failed would send no "done" (a failure forwards nothing, SPEC 6.1)
 //     and would get no more jobs. These workers do not fail; the `mosan` demo shows
@@ -85,13 +86,13 @@ export function workload(o) {
 
 export function network(mode, o) {
   return {
-    version: '0.15',
+    version: '0.16',
     name: `queue-${mode}`,
     description: 'Jobs wait in one neuron, which picks the next one for each free worker.',
     neurons: [
       { id: 'jobs', description: 'Where jobs arrive.', source: true },
       { id: 'changes', description: 'Sets the priority of a job that is already waiting.', source: true },
-      { id: 'queue', description: 'Holds every waiting job and picks the next.', serve: ['node', N('queue.mjs'), String(growthOf(mode, o)), String(o.workers)], timeout: 3600000, maxHops: 4 },
+      { id: 'queue', description: 'Holds every waiting job and picks the next.', serve: ['node', N('queue.mjs'), String(growthOf(mode, o)), String(o.workers)], timeout: 604800000, silence: 30000, maxHops: 4 },
       { id: 'w', neuron: 'worker.neuron.json', count: o.workers },
     ],
     links: [
