@@ -28,6 +28,8 @@
 //   - a worker that failed would send no "done" (a failure forwards nothing, SPEC 6.1)
 //     and would get no more jobs. These workers do not fail; the `mosan` demo shows
 //     how a neuron can hear of failures (`gather` and an echo).
+//
+// How each could be addressed is in the README, "The queue's limits".
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
