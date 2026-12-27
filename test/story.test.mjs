@@ -40,7 +40,7 @@ test('no writer answers: the echo tells the story, which asks the reader what to
   await run.desk;
   const it = await nextItem(run.owner);
   assert.deepEqual(labels(it), ['again']);
-  assert.match(it.payload.notes[0], /noir and joker and dreamer sent nothing/);
+  assert.match(it.payload.notes[0], /No writer answered/);
 });
 
 test('no writer answers and there is no echo: nobody is told, and the run ends', async (t) => {

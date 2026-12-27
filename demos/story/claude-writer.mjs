@@ -9,9 +9,9 @@ import path from 'node:path';
 import readline from 'node:readline';
 
 const arg = (name) => process.argv[process.argv.indexOf(`--${name}`) + 1];
-const { about } = JSON.parse(fs.readFileSync(new URL(`personalities/${arg('as')}.json`, import.meta.url), 'utf8'));
+const { about, job } = JSON.parse(fs.readFileSync(new URL(`personalities/${arg('as')}.json`, import.meta.url), 'utf8'));
 const SYSTEM = `You are one of several writers of a choose-your-own-adventure. ${about}
-You are given the story so far, a passage to a line. Write what happens next: one passage of 25 to 50 words, in the second person and the present tense. It must follow from the last passage, keep to what the story has already said, and end where the reader would want to know more. Offer no choices yourself. The label is the action that leads into your passage, 2 to 6 words, as a reader would choose it.`;
+You are given the story so far, a passage to a line. Write what happens next: one passage of 25 to 50 words, in the second person and the present tense. It must follow from the last passage, keep to what the story has already said, and end where the reader would want to know more. Offer no choices yourself. The other writers answer at the same moment and you cannot see them, so each of you has a job of your own. Yours: ${job} If the last passage asks the reader to do something, the others will think of doing just that: find your own way on from it. The label is the action that leads into your passage, 2 to 6 words, as a reader would choose it.`;
 const PASSAGE = { type: 'object', properties: { label: { type: 'string' }, text: { type: 'string' } }, required: ['label', 'text'], additionalProperties: false };
 // An empty folder, no tools, none of your settings: the model sees the story and nothing of yours.
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'story-'));

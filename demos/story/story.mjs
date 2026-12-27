@@ -4,8 +4,8 @@
 //
 // The book is a tree, kept in the file STORY_BOOK names. Every passage a writer sends is kept, chosen or not, so going
 // back adds a branch and loses nothing. There is one word for every move, a passage's id: a choice, a way back and
-// another try are all "go to n3". An id read off a question carries the question's number ("n3#7"), so that a late vote
-// on an old question is known for one.
+// another try are all "go to n3". What a reader's button sends is its words and then "(n3#7)": the passage, and the number
+// of the question, so that a late vote on an old question is known for one.
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -32,15 +32,15 @@ function go(id, news = []) {
 
 /** The question a reader sees: this passage, what may come next, and the way back. */
 function ask(id, news = []) {
-  const p = book.passages[id], next = children(id), to = (x) => `${x}#${book.question}`;
+  const p = book.passages[id], next = children(id), to = (x, words) => `${words} (${x}#${book.question})`;
   return {
     payload: {
       title: `${book.title}, page ${path(id).length}`,
       notes: [...news, p.text, ...next.map((n) => `${n.by}: ${n.text}`)],
       options: [
-        ...next.map((n) => ({ id: n.id, label: `${n.by}: ${n.label}`, text: to(n.id) })),
-        ...(next.length ? [] : [{ id: 'again', label: 'Ask the writers again', text: to(id) }]),
-        ...(p.after ? [{ id: 'back', label: 'Go back a page', text: to(p.after) }] : []),
+        ...next.map((n) => ({ id: n.id, label: `${n.by}: ${n.label}`, text: to(n.id, n.label) })),
+        ...(next.length ? [] : [{ id: 'again', label: 'Ask the writers again', text: to(id, 'Ask again') }]),
+        ...(p.after ? [{ id: 'back', label: 'Go back a page', text: to(p.after, 'Go back') }] : []),
       ],
     },
     to: READERS,
@@ -58,12 +58,13 @@ function written(replies, carry, asked) {
   save();
   if (carry.question !== book.question) return null;
   const missing = asked.filter((w) => !replies.some((r) => r.by === w));
+  if (missing.length === asked.length) return ask(carry.after, ['(No writer answered. They may be stuck, or this story may have used up its budget: the terminal says which.)']);
   return ask(carry.after, missing.length ? [`(${missing.join(' and ')} sent nothing this time)`] : []);
 }
 
 /** The readers' votes: the most wanted passage, and on a tie the one asked for first. */
 function voted(votes) {
-  const now = votes.map((v) => String(v).split('#')).filter(([id, q]) => book.passages[id] && Number(q) === book.question).map(([id]) => id);
+  const now = votes.map((v) => (/\((n\d+)#(\d+)\)$/.exec(v) ?? []).slice(1)).filter(([id, q]) => book.passages[id] && Number(q) === book.question).map(([id]) => id);
   if (!now.length) return null;
   const count = (id) => now.filter((v) => v === id).length;
   const won = now.reduce((best, id) => (count(id) > count(best) ? id : best));

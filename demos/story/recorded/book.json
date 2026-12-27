@@ -1,0 +1,97 @@
+{
+  "title": "The Lamp at Gull Rock",
+  "at": "n3",
+  "question": 5,
+  "passages": {
+    "n0": {
+      "id": "n0",
+      "by": "opening",
+      "label": "The lamp goes out",
+      "text": "The lamp at Gull Rock has burned every night for ninety years. Tonight, at ten past two, it went out, and you are the only one awake to see it."
+    },
+    "n1": {
+      "id": "n1",
+      "after": "n0",
+      "by": "noir",
+      "label": "Lift the brass telescope",
+      "text": "You lift your grandfather's telescope and find Gull Rock. No flame. Just a small light low on the steps, moving down toward the water. Someone is carrying it. The keeper swears he lives alone."
+    },
+    "n2": {
+      "id": "n2",
+      "after": "n0",
+      "by": "joker",
+      "label": "Climb the stairs to the lamp",
+      "text": "Halfway up the tower stairs, a voice calls down, polite as a bank clerk. \"Oh good, you're awake. Would you hold this torch? And mind the third step; it has opinions.\" Somewhere above, a kettle begins to whistle."
+    },
+    "n3": {
+      "id": "n3",
+      "after": "n0",
+      "by": "dreamer",
+      "label": "Walk down to the harbour",
+      "text": "You go down to the harbour in your coat and bare feet. Without the lamp, the water is perfectly clear. Far below the moored boats, a street of small houses runs out toward Gull Rock, and in one window someone is lighting a candle."
+    },
+    "n4": {
+      "id": "n4",
+      "after": "n1",
+      "by": "noir",
+      "label": "Ring the keeper's telephone",
+      "text": "You crank the old telephone and ring Gull Rock. Out on the steps, the small light stops. The line clicks. Someone has answered, though the keeper can't have climbed back that fast. A child's voice whispers, \"Is he gone?\""
+    },
+    "n5": {
+      "id": "n5",
+      "after": "n1",
+      "by": "joker",
+      "label": "Ask the keeper what's happening",
+      "text": "Behind you, the kettle clicks on by itself. The keeper stands in the doorway in his dressing gown, holding two mugs. \"Ah,\" he says politely. \"You've seen the light. Sit down, and I'll explain before the tea goes cold.\""
+    },
+    "n6": {
+      "id": "n6",
+      "after": "n1",
+      "by": "dreamer",
+      "label": "Go down to the harbour",
+      "text": "You go down to the harbour in your coat and bare feet. The tide has stopped halfway up the slipway, quite still, like a held breath. The keeper's boat is tied here, its oars wet. Under the tarpaulin, somebody is asleep, wearing the keeper's cap."
+    },
+    "n7": {
+      "id": "n7",
+      "after": "n5",
+      "by": "noir",
+      "label": "Check the second mug",
+      "text": "You take a mug and turn it over in your hands. It has a name painted on it: your grandfather's. The paint is fresh. The keeper watches you read it. \"He'll want that back,\" he says, \"when he gets up the steps.\""
+    },
+    "n8": {
+      "id": "n8",
+      "after": "n5",
+      "by": "joker",
+      "label": "Sit down and take the tea",
+      "text": "You sit, because the keeper is already pouring. \"Mind the saucer,\" he says. \"Nobody stole the light. It was borrowed in the winter of 1931 by my aunt, who returns things very politely, and very late. She set off for the rocks at ten past two.\" He sighs. \"She does take sugar.\""
+    },
+    "n9": {
+      "id": "n9",
+      "after": "n5",
+      "by": "dreamer",
+      "label": "Look down at his slippers",
+      "text": "You notice his slippers are soaked, yet the floorboards behind him are dry. The only wet prints begin at your cellar door, which your grandfather nailed shut. It stands open now. Beyond it, steps of Gull Rock granite go down, and far below, a small light is climbing."
+    },
+    "n10": {
+      "id": "n10",
+      "after": "n3",
+      "by": "noir",
+      "label": "Untie a boat and look down",
+      "text": "You untie the harbourmaster's skiff and row out above the street. The oars are already wet. Below, the candle leaves its window. It moves door to door, keeping pace with you, and the hand holding it wears your mother's ring."
+    },
+    "n11": {
+      "id": "n11",
+      "after": "n3",
+      "by": "joker",
+      "label": "Turn round toward the voice",
+      "text": "A woman in a dressing gown appears at your elbow, holding a teapot. \"You'll want a cup,\" she says, \"before we go and see about the lamp.\" In the house below, the candle in that window goes out."
+    },
+    "n12": {
+      "id": "n12",
+      "after": "n3",
+      "by": "dreamer",
+      "label": "Follow the harbour wall",
+      "text": "You walk out along the harbour wall, keeping pace with the street below. Its houses stand in the same order as the ones behind you. You count along to your own. Its door is open, and wet footprints, bare like yours, climb the harbour steps."
+    }
+  }
+}

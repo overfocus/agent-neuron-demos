@@ -48,7 +48,13 @@ export function open({ step = 6, book, network = STEPS[step], name = `story-${st
     env: { STORY_BOOK: file, PATH: `${path.dirname(ensureEngine())}${path.delimiter}${process.env.PATH}` },
     onDesk: (kind, a) => say(deskLine(run, kind, a)),
     onLog: (line) => say(line),
-    onEvent,
+    onEvent: (e) => {
+      if (e.type === 'error' && e.code === 'budget' && !run.spent) {
+        run.spent = true;
+        say('The budget is spent: no writer can be asked again until you type a passage (n3), which begins a new count.');
+      }
+      onEvent?.(e);
+    },
   });
   run.book = () => JSON.parse(fs.readFileSync(file, 'utf8'));
   run.file = file;
@@ -103,11 +109,15 @@ async function play(run, step, say) {
   };
   const done = new Set();
   if (step === 7) {
-    // Four pages are the budget's twelve calls. The fifth choice shows what happens at the end of it.
-    for (const k of [0, 1, 2, 0]) await choose(() => k);
-    const it = await nextItem(seats[0], (i) => !done.has(i.id), 130_000);
-    say(`(the budget is spent: "${it?.payload.notes[0]}")`);
-    if (it) await answer(seats[0], { item: it.id, kind: 'no' });
+    // Twelve calls: three pages asked for, then back to the first page (which costs nothing) and one page down another way.
+    for (const k of [0, 1]) await choose(() => k);
+    const open = await nextItem(seats[0], (i) => !done.has(i.id), 130_000);
+    done.add(open.id);
+    say('(back to the first page, with a question still open)');
+    run.goto('n0');
+    await choose(() => 2);
+    const last = await nextItem(seats[0], (i) => !done.has(i.id), 130_000);
+    if (last) await answer(seats[0], { item: last.id, kind: 'no' });
     return run.endInputs();
   }
   await choose(() => 0);
