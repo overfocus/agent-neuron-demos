@@ -34,7 +34,7 @@ async function openChecks(mod, file) {
   delete net.entry;
   delete net.exit;
   net.neurons.unshift({ id: 'in', source: true });
-  net.links.unshift({ from: 'in', to: file.entry });
+  net.links = [{ from: 'in', to: file.entry }, ...net.links]; // a new list: the file is the caller's, who may open another board
   const known = new Map();
   const page = await openPage(mod, net, {
     start: () => ({ maxInflight: 24 }),

@@ -7,7 +7,9 @@ import { openSession } from '../demos/kanban/live/session.mjs';
 import { WEEK } from '../demos/kanban/week.mjs';
 
 const at = (f) => new URL(`../demos/kanban/${f}`, import.meta.url), json = (f) => JSON.parse(fs.readFileSync(at(f), 'utf8'));
-const open = (cards) => openSession({ wasm: fs.readFileSync(at('engine/neuron.wasm')), network: json('kanban.network.json'), checks: json('checks.network.json'), grants: json('team.grants.json'), cards });
+// Every board here is opened from the same files, as a page does when it starts over.
+const FILES = { wasm: fs.readFileSync(at('engine/neuron.wasm')), network: json('kanban.network.json'), checks: json('checks.network.json'), grants: json('team.grants.json') };
+const open = (cards) => openSession({ ...FILES, cards });
 const card = (o = {}) => ({ title: 'A card', size: 'S', priority: 1, items: ['One thing'], script: { flaws: 0 }, ...o });
 const until = async (s, ok, ms = 120_000) => { for (const end = s.t + ms; s.t < end;) { if (ok()) return true; await s.advance(100); } return false; };
 const is = (s, id, col) => until(s, () => s.cards()[id]?.column === col);
