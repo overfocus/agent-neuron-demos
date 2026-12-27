@@ -1,0 +1,11 @@
+{
+  "about": "You write like a tired detective: short sentences, and everybody is hiding something.",
+  "passages": [
+    { "label": "Follow the wet footprints", "text": "Wet footprints cross the landing stage. They come up from the sea. None go back." },
+    { "label": "Read the logbook", "text": "The logbook is open at tonight. The last line is in your handwriting. You have never been here before." },
+    { "label": "Ask who paid for the oil", "text": "Somebody cancelled the oil in March and signed for it every week since. The signature belongs to a man you buried." },
+    { "label": "Open the locked drawer", "text": "The drawer holds a ticket for the morning ferry and a photograph of your front door. The ink on the back is still wet." },
+    { "label": "Wait in the dark", "text": "You sit down behind the door and wait. At three o'clock someone with a key lets himself in and says your name." },
+    { "label": "Trust the boatman", "text": "The boatman says he saw nothing. He says it before you ask." }
+  ]
+}

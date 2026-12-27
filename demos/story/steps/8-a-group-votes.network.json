@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "name": "story-8",
+  "description": "Three readers vote on what happens next.",
+  "neurons": [
+    {"id": "start", "description": "Opens the book.", "source": true},
+    {"id": "goto", "description": "A passage's id, typed at any time. It withdraws whatever was being asked.", "source": true},
+    {"id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.", "serve": ["node", "../story.mjs", "--readers", "you,ada,lin", "--writers", "noir,joker,dreamer", "--echo", "echo"], "env": ["STORY_BOOK"], "gather": true, "within": 86400000, "maxHops": 2000},
+    {"id": "noir", "description": "A writer who trusts nobody: an MCP server with one tool, `continue`.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "noir"], "timeout": 60000},
+    {"id": "joker", "description": "A writer who cannot help it. The same tool, another server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "joker"], "timeout": 60000},
+    {"id": "dreamer", "description": "A writer who remembers dreams. The same tool, a third server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "dreamer"], "timeout": 60000},
+    {"id": "echo", "description": "Sends back what it is given, so that the story hears that a question is over even when no writer answered.", "run": ["cat"]},
+    {"id": "you", "description": "The reader. Choose what happens next, or No to put the book down.", "human": true, "timeout": 600000},
+    {"id": "ada", "description": "Another reader, with a vote of their own.", "human": true, "timeout": 600000},
+    {"id": "lin", "description": "Another reader, with a vote of their own.", "human": true, "timeout": 600000}
+  ],
+  "links": [
+    {"from": "start", "to": "story"},
+    {"from": "goto", "to": "story"},
+    {"from": "story", "to": "noir"},
+    {"from": "story", "to": "joker"},
+    {"from": "story", "to": "dreamer"},
+    {"from": "noir", "to": "story"},
+    {"from": "joker", "to": "story"},
+    {"from": "dreamer", "to": "story"},
+    {"from": "story", "to": "echo"},
+    {"from": "echo", "to": "story"},
+    {"from": "story", "to": "you"},
+    {"from": "story", "to": "ada"},
+    {"from": "story", "to": "lin"},
+    {"from": "you", "to": "story"},
+    {"from": "ada", "to": "story"},
+    {"from": "lin", "to": "story"}
+  ]
+}
