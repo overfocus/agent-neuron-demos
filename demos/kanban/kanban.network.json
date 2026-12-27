@@ -1,0 +1,67 @@
+{
+  "version": 0,
+  "name": "kanban",
+  "description": "A kanban board that does its own work. The board owns the cards and asks every column; scripted workers, checks and reviewers answer; a person approves.",
+  "budget": { "effort": 60 },
+  "ground": { "deposit": { "on": "worker", "add": "credit" }, "evaporate": 0.01, "select": true, "base": 2, "power": 1, "seed": 7 },
+  "neurons": [
+    { "id": "cards", "description": "A card, new or edited.", "source": true },
+    { "id": "moves", "description": "What somebody did to a card on the board: ready, priority, back, cancel.", "source": true },
+    { "id": "import", "description": "Asks the tracker for its open issues.", "source": true },
+    { "id": "watch", "description": "What an observer of the run saw go wrong with a card. A neuron that fails tells nobody, so somebody has to look.", "source": true },
+
+    { "id": "tracker", "description": "An issue tracker, reached as an MCP server that may use one tool.",
+      "serve": ["neuron-engine", "mcp-neuron", "--tool", "list_issues", "--", "node", "neurons/tracker.mjs"], "cost": { "effort": 0 } },
+    { "id": "unpack", "description": "One list of issues in, one signal per issue out.",
+      "run": ["node", "neurons/unpack.mjs"], "each": true, "cost": { "effort": 0 } },
+
+    { "id": "board", "description": "Owns the cards. A card in Ready is a call it holds open, so it can answer in order of priority. Every stage is asked from here under the card's own key, so one new signal about a card stops whatever was still being done to it.",
+      "serve": ["node", "neurons/board.mjs", "--doing", "3"], "env": ["KANBAN_BOARD"], "timeout": 604800000, "silence": 10000, "maxHops": 66, "cost": { "effort": 0 } },
+
+    { "id": "assign", "description": "Names no worker: the ground draws one, by how their work has fared.",
+      "serve": ["node", "neurons/assign.mjs"], "cost": { "effort": 0 } },
+    { "id": "dev", "description": "Three workers, one entry. Scripted: the third is careless with a card's first try.",
+      "serve": ["node", "neurons/dev.mjs", "{i}"], "count": 3, "env": ["KANBAN_PACE"], "timeout": 60000, "cost": { "effort": 4 } },
+    { "id": "checks", "description": "A network inside this one: every item on the card's list is checked at once. Two cards at a time; the rest wait.",
+      "network": "checks.network.json", "maxInflight": 2, "timeout": 60000, "cost": { "effort": 2 } },
+    { "id": "reviewer", "description": "Three reviewers. Each votes to pass the card or to send it back.",
+      "serve": ["node", "neurons/reviewer.mjs", "{i}"], "count": 3, "env": ["KANBAN_PACE"], "timeout": 20000, "retry": { "times": 1, "wait": 200 }, "cost": { "effort": 1 } },
+    { "id": "pass", "description": "Runs when two reviewers have voted to pass. The worker's record goes up.",
+      "run": ["node", "neurons/verdict.mjs", "pass"], "threshold": 2, "within": 8000, "cost": { "effort": 0 } },
+    { "id": "fail", "description": "Runs when two reviewers have voted to send it back. The worker's record goes down.",
+      "run": ["node", "neurons/verdict.mjs", "fail"], "threshold": 2, "within": 8000, "cost": { "effort": 0 } },
+
+    { "id": "approve", "description": "The lead says yes, or sends it back. Only the lead may answer.", "human": true, "timeout": 86400000, "cost": { "effort": 0 } },
+    { "id": "help", "description": "A card is stuck, and why. Anybody on the team may answer.", "human": true, "timeout": 86400000, "cost": { "effort": 0 } },
+    { "id": "ship", "description": "Puts the card live, one at a time. Once started it is never cut, and if the line drops nobody can say whether it happened.",
+      "http": "http://127.0.0.1:4787/deploy", "effect": true, "maxInflight": 1, "timeout": 20000, "cost": { "effort": 1 } },
+    { "id": "stop", "description": "Brings a stopped card back to the board.", "run": ["cat"], "cost": { "effort": 0 } }
+  ],
+  "links": [
+    { "from": "cards", "to": "board", "label": "new or edited" },
+    { "from": "moves", "to": "board", "label": "moved by hand" },
+    { "from": "import", "to": "tracker" },
+    { "from": "tracker", "to": "unpack" },
+    { "from": "unpack", "to": "board", "label": "one each" },
+    { "from": "watch", "to": "board", "label": "stuck" },
+
+    { "from": "board", "to": "assign", "label": "doing" },
+    { "from": "assign", "to": "dev", "group": true },
+    { "from": "dev", "to": "board", "group": true },
+    { "from": "board", "to": "checks", "label": "testing" },
+    { "from": "checks", "to": "board" },
+    { "from": "board", "to": "reviewer", "group": true, "label": "review" },
+    { "from": "reviewer", "to": "pass", "group": true },
+    { "from": "reviewer", "to": "fail", "group": true },
+    { "from": "pass", "to": "board", "label": "two agree" },
+    { "from": "fail", "to": "board", "label": "two object" },
+    { "from": "board", "to": "approve", "label": "approve" },
+    { "from": "approve", "to": "board" },
+    { "from": "board", "to": "ship", "label": "ship" },
+    { "from": "ship", "to": "board" },
+    { "from": "board", "to": "help", "label": "blocked" },
+    { "from": "help", "to": "board" },
+    { "from": "board", "to": "stop", "label": "stopped" },
+    { "from": "stop", "to": "board" }
+  ]
+}

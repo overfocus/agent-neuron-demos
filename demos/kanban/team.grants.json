@@ -1,0 +1,7 @@
+{
+  "version": 0,
+  "people": [
+    { "id": "sam", "name": "Sam", "roles": ["lead"], "answers": ["approve", "help"] },
+    { "id": "ada", "name": "Ada", "roles": ["dev"], "answers": ["help"] }
+  ]
+}
