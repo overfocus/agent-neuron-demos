@@ -58,6 +58,8 @@ describe('kanban', { concurrency: 4 }, () => {
     const late = await answer(sam, { item: old.id, kind: 'choose', option: 'ship' });
     assert.notEqual(late.status, 200);
     assert.deepEqual(page.live, []);
+    assert.ok((await board.choose('sam', 'c1', 'ship')).ok);
+    await has('c1', 'Done');
   });
 
   test('a card dropped while somebody works on it: the worker is stopped and nothing more happens', async (t) => {
