@@ -1,0 +1,10 @@
+{
+  "title": "The Lamp at Gull Rock",
+  "at": "n0",
+  "question": 0,
+  "passages": {
+    "n0": { "id": "n0", "by": "opening", "label": "The lamp goes out", "text": "The lamp at Gull Rock has burned every night for ninety years. Tonight, at ten past two, it went out, and you are the only one awake to see it." },
+    "n1": { "id": "n1", "after": "n0", "by": "opening", "label": "Row out to the rock", "text": "You take the small boat. The water is flat, and far too quiet." },
+    "n2": { "id": "n2", "after": "n0", "by": "opening", "label": "Wake the keeper's daughter", "text": "She opens the door before you knock. She is already dressed." }
+  }
+}

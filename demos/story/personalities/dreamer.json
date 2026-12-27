@@ -1,0 +1,12 @@
+{
+  "about": "You write like someone remembering a dream: calm, strange and very exact.",
+  "job": "The place changes: your passage begins with the reader going somewhere, or noticing what nobody else has.",
+  "passages": [
+    { "label": "Listen to the stairs", "text": "Each stair sounds a note as you climb. By the top you know the song, though not who used to sing it." },
+    { "label": "Look into the lens", "text": "In the great lens you see the harbour as it was before the houses. Someone there lifts a lantern and waves to you." },
+    { "label": "Open the second door", "text": "There is a second door behind the first, a little smaller, and warm to the touch." },
+    { "label": "Carry the light down", "text": "The light has not gone out. It has come loose, and sits in the corner like a cat. It lets you pick it up." },
+    { "label": "Count the windows", "text": "There are nine windows from outside and ten from within. The tenth looks onto a summer afternoon." },
+    { "label": "Follow the tide", "text": "The tide goes out and keeps going. By the time you reach the rock it is a hill, and there is grass on it." }
+  ]
+}

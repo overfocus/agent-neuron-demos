@@ -1,0 +1,12 @@
+{
+  "about": "You write comedy: things go wrong politely, and someone always makes tea.",
+  "job": "Somebody speaks: your passage begins with the reader talking to someone, or being talked to.",
+  "passages": [
+    { "label": "Accept the biscuit", "text": "A gull in a very small hat offers you a biscuit. It seems rude to ask about the hat." },
+    { "label": "Join the queue", "text": "There is a queue on the stairs. Nobody in it knows what it is for, but they have been here since Tuesday and would like you to go to the back." },
+    { "label": "Press the wrong button", "text": "The switch marked LAMP rings a bell in the kitchen. The switch marked KETTLE turns out to be the foghorn." },
+    { "label": "Read the notice", "text": "A notice says the light is off for essential repairs to the dark. Please bear with us." },
+    { "label": "Apologise to the ghost", "text": "You have sat on the ghost. It says not to mention it, and then mentions it several times." },
+    { "label": "Fill in the form", "text": "To relight the lamp you need form 12, which is kept in the lamp." }
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "version": 0,
+  "people": [
+    {
+      "id": "kit",
+      "name": "Kit",
+      "roles": [
+        "reader"
+      ],
+      "answers": [
+        "you"
+      ]
+    },
+    {
+      "id": "ada",
+      "name": "Ada",
+      "roles": [
+        "reader"
+      ],
+      "answers": [
+        "ada"
+      ]
+    },
+    {
+      "id": "lin",
+      "name": "Lin",
+      "roles": [
+        "reader"
+      ],
+      "answers": [
+        "lin"
+      ]
+    }
+  ]
+}
