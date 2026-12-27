@@ -1,7 +1,8 @@
 // The story: a choose-your-own-adventure, built a step at a time. Three writers each send a way on, and you pick one.
 //
 //   npm run demo story                          step 6: the whole game for one reader, on the desk
-//   npm run demo story -- --step 3              any step, 1 to 6 and 8
+//   npm run demo story -- --step 3              any step, 1 to 8
+//   npm run demo story -- --step 7              real models, through Claude Code: this one costs money
 //   npm run demo story -- --book my-story.json  keep the book there, and carry on with it next time
 //   npm run demo story -- --headless            invented readers, who also go back while a question is open
 //
@@ -23,7 +24,7 @@ export const meta = {
   name: 'story',
   title: 'The story: three writers offer a way on, and you choose',
   about: 'A choose-your-own-adventure whose writers are MCP servers. Go back to any choice: the book is a tree and keeps every branch.',
-  variants: ['--step <1-6, 8>', '--book <file>'],
+  variants: ['--step <1-8>', '--book <file>'],
 };
 
 /** The book as a tree, one line a passage, with a mark at the page you are on. */
@@ -91,7 +92,7 @@ export async function main({ headless = false, say = console.log, flags = [] } =
 async function play(run, step, say) {
   const seats = step === 8 ? Object.values(run.people).map((p) => p.seat) : [run.owner];
   const choose = async (pick) => {
-    const items = await Promise.all(seats.map((s) => nextItem(s, (i) => !done.has(i.id))));
+    const items = await Promise.all(seats.map((s) => nextItem(s, (i) => !done.has(i.id), 130_000)));
     items.forEach((i) => i && done.add(i.id));
     if (items.some((i) => !i)) return null;
     await Promise.all(items.map((it, k) => {
@@ -101,6 +102,14 @@ async function play(run, step, say) {
     return items;
   };
   const done = new Set();
+  if (step === 7) {
+    // Four pages are the budget's twelve calls. The fifth choice shows what happens at the end of it.
+    for (const k of [0, 1, 2, 0]) await choose(() => k);
+    const it = await nextItem(seats[0], (i) => !done.has(i.id), 130_000);
+    say(`(the budget is spent: "${it?.payload.notes[0]}")`);
+    if (it) await answer(seats[0], { item: it.id, kind: 'no' });
+    return run.endInputs();
+  }
   await choose(() => 0);
   if (step >= 4) await choose((k) => (k === 2 ? 0 : 1));
   if (step >= 6) {

@@ -1,0 +1,30 @@
+{
+  "version": 0,
+  "name": "story-7",
+  "description": "Real models. Each writer is another server behind the same tool, and the budget is the most calls it may make before you type a jump, which begins a new count.",
+  "budget": { "calls": 12 },
+  "neurons": [
+    {"id": "start", "description": "Opens the book.", "source": true},
+    {"id": "goto", "description": "A passage's id, typed at any time. It withdraws whatever was being asked.", "source": true},
+    {"id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.", "serve": ["node", "../story.mjs", "--readers", "you", "--writers", "noir,joker,dreamer", "--echo", "echo"], "env": ["STORY_BOOK"], "gather": true, "within": 86400000, "maxHops": 2000, "cost": {"calls": 0}},
+    {"id": "noir", "description": "A writer who trusts nobody: an MCP server with one tool, `continue`.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../claude-writer.mjs", "--as", "noir", "--model", "sonnet"], "env": ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR"], "timeout": 120000, "cost": {"calls": 1}},
+    {"id": "joker", "description": "A writer who cannot help it. The same tool, another server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../claude-writer.mjs", "--as", "joker", "--model", "haiku"], "env": ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR"], "timeout": 120000, "cost": {"calls": 1}},
+    {"id": "dreamer", "description": "A writer who remembers dreams. The same tool, a third server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../claude-writer.mjs", "--as", "dreamer", "--model", "opus"], "env": ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "CLAUDE_CONFIG_DIR"], "timeout": 120000, "cost": {"calls": 1}},
+    {"id": "echo", "description": "Sends back what it is given, so that the story hears that a question is over even when no writer answered.", "run": ["cat"], "cost": {"calls": 0}},
+    {"id": "you", "description": "The reader. Choose what happens next, or No to put the book down.", "human": true, "timeout": 86400000, "cost": {"calls": 0}}
+  ],
+  "links": [
+    {"from": "start", "to": "story"},
+    {"from": "goto", "to": "story"},
+    {"from": "story", "to": "noir"},
+    {"from": "story", "to": "joker"},
+    {"from": "story", "to": "dreamer"},
+    {"from": "noir", "to": "story"},
+    {"from": "joker", "to": "story"},
+    {"from": "dreamer", "to": "story"},
+    {"from": "story", "to": "echo"},
+    {"from": "echo", "to": "story"},
+    {"from": "story", "to": "you"},
+    {"from": "you", "to": "story"}
+  ]
+}
