@@ -3,21 +3,27 @@
   "name": "story-3",
   "description": "Three writers are asked at once, and the story gathers what they send.",
   "neurons": [
-    {"id": "start", "description": "Opens the book.", "source": true},
-    {"id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.", "serve": ["node", "../story.mjs", "--readers", "you", "--writers", "noir,joker,dreamer"], "env": ["STORY_BOOK"], "gather": true, "within": 86400000, "maxHops": 20},
-    {"id": "noir", "description": "A writer who trusts nobody: an MCP server with one tool, `continue`.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "noir"], "timeout": 60000},
-    {"id": "joker", "description": "A writer who cannot help it. The same tool, another server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "joker"], "timeout": 60000},
-    {"id": "dreamer", "description": "A writer who remembers dreams. The same tool, a third server.", "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "dreamer"], "timeout": 60000},
-    {"id": "you", "description": "The reader. Choose what happens next, or No to put the book down.", "human": true, "timeout": 86400000}
+    { "id": "start", "description": "Opens the book.",
+      "source": true },
+    { "id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.",
+      "serve": ["node", "../story.mjs", "--readers", "you", "--writers", "noir,joker,dreamer"], "env": ["STORY_BOOK"], "gather": true, "within": 86400000, "maxHops": 20 },
+    { "id": "noir", "description": "A writer who trusts nobody: an MCP server with one tool, `continue`.",
+      "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "noir"], "timeout": 60000 },
+    { "id": "joker", "description": "A writer who cannot help it. The same tool, another server.",
+      "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "joker"], "timeout": 60000 },
+    { "id": "dreamer", "description": "A writer who remembers dreams. The same tool, a third server.",
+      "serve": ["neuron-engine", "mcp-neuron", "--tool", "continue", "--", "node", "../writer.mjs", "--as", "dreamer"], "timeout": 60000 },
+    { "id": "you", "description": "The reader. Choose what happens next, or No to put the book down.",
+      "human": true, "timeout": 86400000 }
   ],
   "links": [
-    {"from": "start", "to": "story"},
-    {"from": "story", "to": "noir"},
-    {"from": "story", "to": "joker"},
-    {"from": "story", "to": "dreamer"},
-    {"from": "noir", "to": "story"},
-    {"from": "joker", "to": "story"},
-    {"from": "dreamer", "to": "story"},
-    {"from": "story", "to": "you"}
+    { "from": "start", "to": "story" },
+    { "from": "story", "to": "noir" },
+    { "from": "story", "to": "joker" },
+    { "from": "story", "to": "dreamer" },
+    { "from": "noir", "to": "story" },
+    { "from": "joker", "to": "story" },
+    { "from": "dreamer", "to": "story" },
+    { "from": "story", "to": "you" }
   ]
 }

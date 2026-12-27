@@ -3,12 +3,15 @@
   "name": "story-1",
   "description": "A passage and two ways on. You are a step in the network.",
   "neurons": [
-    {"id": "start", "description": "Opens the book.", "source": true},
-    {"id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.", "serve": ["node", "../story.mjs", "--readers", "you"], "env": ["STORY_BOOK"]},
-    {"id": "you", "description": "The reader. Choose what happens next, or No to put the book down.", "human": true, "timeout": 86400000}
+    { "id": "start", "description": "Opens the book.",
+      "source": true },
+    { "id": "story", "description": "Owns the book, a tree of passages: asks the writers, and puts what they wrote to the readers.",
+      "serve": ["node", "../story.mjs", "--readers", "you"], "env": ["STORY_BOOK"] },
+    { "id": "you", "description": "The reader. Choose what happens next, or No to put the book down.",
+      "human": true, "timeout": 86400000 }
   ],
   "links": [
-    {"from": "start", "to": "story"},
-    {"from": "story", "to": "you"}
+    { "from": "start", "to": "story" },
+    { "from": "story", "to": "you" }
   ]
 }

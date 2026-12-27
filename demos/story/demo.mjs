@@ -4,6 +4,7 @@
 //   npm run demo story -- --step 3              any step, 1 to 8
 //   npm run demo story -- --step 7              real models, through Claude Code: this one costs money
 //   npm run demo story -- --book my-story.json  keep the book there, and carry on with it next time
+//   npm run demo story -- --step 4 --network demos/story/steps/mine.network.json   your own file in a step's place
 //   npm run demo story -- --headless            invented readers, who also go back while a question is open
 //
 // Every step runs the same two programs (story.mjs, writer.mjs): only the network file changes. While step 6 or 8 runs,
@@ -66,7 +67,7 @@ export function open({ step = 6, book, network = STEPS[step], name = `story-${st
 export async function main({ headless = false, say = console.log, flags = [] } = {}) {
   const flag = (n) => { const i = flags.indexOf(`--${n}`); return i < 0 ? undefined : flags[i + 1]; };
   const step = Number(flag('step') ?? 6);
-  const run = open({ step, book: flag('book'), say });
+  const run = open({ step, book: flag('book'), network: flag('network') && path.resolve(flag('network')), say });
   const typed = step >= 6;
   if (!typed) run.endInputs();
   await run.desk;
@@ -90,7 +91,7 @@ export async function main({ headless = false, say = console.log, flags = [] } =
   }
   await run.done;
   const book = run.book();
-  say(`\nThe book, every branch of it (${run.file}):\n${tree(book).join('\n')}`);
+  say(`\nThe book, every branch of it (${path.relative(process.cwd(), run.file)}):\n${tree(book).join('\n')}`);
   return { code: 0, book, run };
 }
 
