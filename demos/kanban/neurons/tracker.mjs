@@ -1,12 +1,8 @@
 // An issue tracker as a small MCP server on stdio, with one tool. Its issues are made up. A real tracker's MCP server
 // can take its place in the network file, if its tool answers `{issues: [{title, size, priority, items}]}`.
 import readline from 'node:readline';
+import { ISSUES } from '../programs.mjs';
 
-const ISSUES = [
-  { title: 'Bread of the week', size: 'S', priority: 2, items: ['Shows this week', 'Changes on Monday'] },
-  { title: 'Map to the shop', size: 'S', priority: 1, items: ['Opens in a map app', 'Has the address as text'] },
-  { title: 'Order by phone button', size: 'S', priority: 3, items: ['Dials on a phone', 'Shows the number elsewhere'] },
-];
 const answers = {
   initialize: (p) => ({ protocolVersion: p.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'tracker', version: '0' } }),
   ping: () => ({}),

@@ -20,6 +20,7 @@
     "city:engine": "node bin/page-engine.mjs city",
     "fly:engine": "node bin/page-engine.mjs fly",
     "invoices:engine": "node bin/page-engine.mjs invoices",
+    "kanban:engine": "node bin/page-engine.mjs kanban",
     "fly:page": "node bin/fly-page.mjs"
   }
 }

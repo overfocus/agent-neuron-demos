@@ -35,6 +35,13 @@ It is free: every worker, check and reviewer is a script, and the bakery is made
 - **It does not know what a turn is.** When all three reviewers agree, two votes settle it and the third stays held, where
   it can meet a vote from the card's next turn. Every message carries the card's turn, and a mixed pair is no verdict.
 
+## In a web page
+
+`live/session.mjs` runs the same network file and the same board rules on the engine built as WebAssembly
+(`engine/`, made by `npm run kanban:engine`). A page has no desk, no programs to start and no network inside a network, so
+there the session plays the workers and the people, checks the grants itself, and runs `checks.network.json` on an engine of
+its own.
+
 ## What is left out
 
 Peers on other machines, confinement (macOS only), shared processes, signed approvals and the journal. A board on one

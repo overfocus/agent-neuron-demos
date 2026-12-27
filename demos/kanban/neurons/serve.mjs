@@ -32,8 +32,9 @@ export function serve(handler, { maxInflight = 1 } = {}) {
   }).on('close', () => process.exit(0));
 }
 
-/** A reply after `ms` of pretend work; what it returns stops it. */
-export function later(ms, fn) {
-  const t = setTimeout(fn, pace(ms));
+/** Do a program's work: its reply once the time it takes is over, or never. What this returns stops it. */
+export function later({ after, reply: r }, reply) {
+  if (r === undefined) return () => {};
+  const t = setTimeout(() => reply(r), pace(after));
   return () => clearTimeout(t);
 }
