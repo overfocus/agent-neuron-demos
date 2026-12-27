@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The board</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f4f3ef; --col: #e9e7e0; --card: #fff; --ink: #1d1f1e; --soft: #5c605d; --line: #d3d0c6; --mark: #0b6e5a; --on: #fff; --warn: #a3410f; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #121413; --col: #1b1e1c; --card: #262a28; --ink: #ecefec; --soft: #a3aaa5; --line: #383d3a; --mark: #5fd0b3; --on: #0c1512; --warn: #f2a273; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 14px 20px; }
+  h1 { font-size: 20px; margin: 0; margin-right: auto; }
+  h2 { font-size: 14px; margin: 0 0 8px; display: flex; justify-content: space-between; gap: 8px; }
+  h2 small { font-weight: 400; color: var(--soft); }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select { background: var(--card); border: 1px solid var(--line); border-radius: 7px; padding: 5px 11px; min-height: 34px; cursor: pointer; }
+  button:hover { border-color: var(--mark); }
+  button.go { background: var(--mark); border-color: var(--mark); color: var(--on); }
+  :focus-visible { outline: 2px solid var(--mark); outline-offset: 2px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 16px; padding: 0 20px 20px; align-items: start; }
+  #cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(158px, 1fr); gap: 8px; overflow-x: auto; padding-bottom: 8px; }
+  .col { background: var(--col); border-radius: 10px; padding: 10px; min-height: 300px; border: 2px solid transparent; }
+  .col.over { border-color: var(--mark); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 9px 10px; margin-bottom: 8px; overflow-wrap: anywhere; }
+  .card[draggable=true] { cursor: grab; }
+  .card.stuck { border-color: var(--warn); }
+  .card b { font-weight: 600; }
+  .meta, .why { color: var(--soft); font-size: 13px; }
+  .stuck .why { color: var(--warn); }
+  .card ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .row button { font-size: 13px; padding: 3px 9px; min-height: 30px; }
+  aside { background: var(--col); border-radius: 10px; padding: 12px; }
+  #log { list-style: none; margin: 0; padding: 0; max-height: 52vh; overflow-y: auto; font-size: 13px; }
+  #log li { padding: 7px 0; border-top: 1px solid var(--line); }
+  #log code { color: var(--mark); font-weight: 600; }
+  #record { margin: 0 0 14px; font-size: 13px; }
+  #record div { display: grid; grid-template-columns: 34px 1fr 30px; gap: 8px; align-items: center; margin-top: 5px; }
+  #record i { display: block; height: 8px; border-radius: 4px; background: var(--mark); min-width: 2px; }
+  #said { min-height: 1.4em; color: var(--warn); font-size: 14px; flex-basis: 100%; }
+  dialog { width: min(440px, calc(100vw - 32px)); border: 1px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); padding: 18px; }
+  dialog::backdrop { background: rgb(0 0 0 / .45); }
+  dialog label { display: block; margin-bottom: 12px; font-size: 14px; }
+  dialog input, dialog textarea, dialog select { display: block; width: 100%; margin-top: 4px; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; }
+  @media (max-width: 1660px) { main { grid-template-columns: minmax(0, 1fr); } #log { max-height: 34vh; } #record { max-width: 420px; } }
+  @media (max-width: 700px) { #cols { grid-auto-columns: 78vw; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>The board</h1>
+  <label>You are <select id="who"><option value="sam">Sam, the lead</option><option value="ada">Ada, a developer</option></select></label>
+  <button id="import">Import from the tracker</button>
+  <button id="add" class="go">Add a card</button>
+  <div id="said" role="status"></div>
+</header>
+<main>
+  <div id="cols"></div>
+  <aside>
+    <h2>Who gets the next card <small>ground</small></h2>
+    <div id="record"></div>
+    <h2>What the engine did</h2>
+    <ul id="log"></ul>
+  </aside>
+</main>
+<dialog id="form"><form method="dialog">
+  <h2 id="ftitle">A card</h2>
+  <label>Title <input name="title" required maxlength="120"></label>
+  <label>Size <select name="size"><option value="S">Small</option><option value="M">Middling</option><option value="L">Large</option></select></label>
+  <label>Priority, 0 to 9 <input name="priority" type="number" min="0" max="9" value="3"></label>
+  <label>What it has to do, one a line <textarea name="items" rows="4"></textarea></label>
+  <div class="row"><button class="go" value="save">Save</button><button value="no" formnovalidate>Close</button></div>
+</form></dialog>
+<script>
+const T = new URLSearchParams(location.search).get('t');
+const $ = (id) => document.getElementById(id);
+const COLUMNS = [
+  ['Backlog', ''], ['Ready', 'by priority'], ['Doing', 'three at most'], ['Testing', 'two at a time'],
+  ['Review', 'two of three'], ['Approve', 'the lead'], ['Blocked', 'needs a person'], ['Done', ''],
+];
+let view = { cards: [], record: {}, log: [] }, dragging = null, waiting = false;
+
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k !== null && k !== '')); return e; };
+const say = (t) => { $('said').textContent = t; };
+async function act(body) {
+  say('');
+  try {
+    const r = await (await fetch(`do?t=${T}`, { method: 'POST', body: JSON.stringify(body) })).json();
+    if (!r.ok) say(r.why === 'refused' || /role|answer/i.test(r.why) ? `Refused: ${r.why}` : r.why);
+  } catch { say('The board is closed.'); }
+}
+const small = (text, onclick, cls = '') => el('button', { textContent: text, onclick, className: cls });
+const columnOf = (c) => (c.column === 'Shipping' ? 'Approve' : c.column === 'Cancelled' ? 'Done' : c.column);
+
+/** What dropping a card on a column means, or why it means nothing. */
+function drop(c, col) {
+  const from = c.column;
+  if (columnOf(c) === col) return;
+  if (col === 'Ready' && ['Backlog', 'Cancelled'].includes(from)) return act({ do: 'ready', id: c.id });
+  if (col === 'Ready' && ['Doing', 'Testing', 'Review', 'Approve', 'Blocked'].includes(from)) return act({ do: 'back', id: c.id });
+  if (col === 'Backlog' && from === 'Ready') return act({ do: 'back', id: c.id });
+  say(col === 'Done' ? 'Nobody can drag a card to Done. It gets there when it has shipped.' : `A card gets to ${col} by the work before it. You can drag one to Ready.`);
+}
+
+function drawCard(c, place) {
+  const under = ['Doing', 'Testing', 'Review', 'Approve', 'Blocked'].includes(c.column);
+  const doing = { Doing: c.worker ? `${c.worker} is on it` : 'being given out', Testing: place >= 2 ? 'waiting for a place' : 'being checked', Review: 'being read', Shipping: 'going live', Done: 'live', Cancelled: 'dropped' }[c.column];
+  const row = el('div', { className: 'row' });
+  const pick = (option, text, cls) => small(text, () => act({ do: 'choose', as: $('who').value, id: c.id, option }), cls);
+  if (c.column === 'Approve') row.append(pick('ship', 'Ship it', 'go'), pick('back', 'Send it back'));
+  if (c.column === 'Blocked') row.append(...(/going live/.test(c.why) ? [pick('shipped', 'It is live', 'go'), pick('ship', 'Ship it again')] : [pick('again', 'Try again', 'go')]), pick('cancel', 'Drop it'));
+  if (['Backlog', 'Cancelled'].includes(c.column)) row.append(small('Ready', () => act({ do: 'ready', id: c.id })));
+  if (c.column === 'Ready') row.append(small('Sooner', () => act({ do: 'priority', id: c.id, priority: c.priority + 1 })), small('Later', () => act({ do: 'priority', id: c.id, priority: c.priority - 1 })));
+  if (!['Shipping', 'Done', 'Cancelled'].includes(c.column)) row.append(small('Edit', () => form(c)));
+  if (under && c.column !== 'Blocked') row.append(small('Drop', () => act({ do: 'cancel', id: c.id })));
+  const checks = c.checks && ['Review', 'Approve', 'Shipping', 'Done'].includes(c.column) ? el('ul', {}, ...c.checks.map((r) => el('li', { textContent: `${r.ok ? '✓' : '✗'} ${r.item}` }))) : null;
+  const card = el('div', { className: `card${c.column === 'Blocked' ? ' stuck' : ''}`, draggable: !['Shipping', 'Done'].includes(c.column) },
+    el('div', {}, el('b', { textContent: c.title })),
+    el('div', { className: 'meta', textContent: [c.id, { S: 'small', M: 'middling', L: 'large' }[c.size], `priority ${c.priority}`, c.rounds ? `sent back ${c.rounds}×` : '', doing].filter(Boolean).join(' · ') }),
+    c.why && c.column !== 'Done' ? el('div', { className: 'why', textContent: c.why }) : null,
+    checks, row.childNodes.length ? row : null);
+  card.ondragstart = (e) => { dragging = c.id; e.dataTransfer.setData('text/plain', c.id); e.dataTransfer.effectAllowed = 'move'; };
+  card.ondragend = () => { dragging = null; if (waiting) draw(); };
+  return card;
+}
+
+function draw() {
+  if (dragging) { waiting = true; return; } // the card in your hand must not vanish
+  waiting = false;
+  // Drawing again must not take the keyboard away from the button it is on.
+  const at = document.activeElement, spot = at?.dataset?.spot, left = $('cols').scrollLeft;
+  $('cols').replaceChildren(...COLUMNS.map(([name, rule]) => {
+    const score = (c) => c.priority + (c.first ? 100 : 0) + 0.05 * (Date.now() - (c.since ?? 0)) / 1000;
+    const cards = view.cards.filter((c) => columnOf(c) === name).sort((a, b) => (name === 'Ready' ? score(b) - score(a) : (a.since ?? 0) - (b.since ?? 0)));
+    const col = el('section', { className: 'col', ariaLabel: name }, el('h2', {}, `${name} ${cards.length || ''}`, el('small', { textContent: rule })), ...cards.map(drawCard));
+    cards.forEach((c, i) => col.querySelectorAll('.card')[i].querySelectorAll('button').forEach((b) => { b.dataset.spot = `${c.id} ${b.textContent}`; b.setAttribute('aria-label', `${b.textContent}: ${c.title}`); }));
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
+    col.ondragleave = (e) => { if (!col.contains(e.relatedTarget)) col.classList.remove('over'); };
+    col.ondrop = (e) => { e.preventDefault(); col.classList.remove('over'); const c = view.cards.find((x) => x.id === dragging); dragging = null; if (c) drop(c, name); draw(); };
+    return col;
+  }));
+  $('cols').scrollLeft = left;
+  if (spot) [...document.querySelectorAll('[data-spot]')].find((b) => b.dataset.spot === spot)?.focus({ preventScroll: true });
+  const most = Math.max(1, ...Object.values(view.record));
+  $('record').replaceChildren(...Object.entries(view.record).map(([n, v]) => { const bar = el('i'); bar.style.width = `${(v / most) * 100}%`; return el('div', {}, n, bar, v.toFixed(1)); }));
+  $('log').replaceChildren(...[...view.log].reverse().map((l) => el('li', {}, el('code', { textContent: l.feature }), ` ${l.card ? `${l.card}: ` : ''}${l.text}`)));
+}
+
+function form(c) {
+  const f = $('form').querySelector('form');
+  $('ftitle').textContent = c ? `Edit ${c.id}` : 'A new card';
+  f.elements.title.value = c?.title ?? '';
+  f.elements.size.value = c?.size ?? 'S';
+  f.elements.priority.value = c?.priority ?? 3;
+  f.elements.items.value = (c?.items ?? []).join('\n');
+  $('form').returnValue = '';
+  $('form').onclose = () => {
+    if ($('form').returnValue !== 'save') return;
+    act({ do: c ? 'edit' : 'add', id: c?.id, title: f.elements.title.value, size: f.elements.size.value, priority: Number(f.elements.priority.value), items: f.elements.items.value.split('\n') });
+  };
+  $('form').showModal();
+}
+$('add').onclick = () => form(null);
+$('import').onclick = () => act({ do: 'import' });
+
+const events = new EventSource(`events?t=${T}`);
+events.onmessage = (e) => { view = JSON.parse(e.data); if (view.over) say('The board is closed.'); draw(); };
+events.onerror = () => say('The board is closed.');
+draw();
+</script>
+</body>
+</html>

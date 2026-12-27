@@ -1,0 +1,18 @@
+{
+  "version": 0,
+  "name": "kanban-checks",
+  "description": "Every item on a card's list, checked at once and brought back together.",
+  "entry": "split",
+  "exit": "report",
+  "neurons": [
+    { "id": "split", "description": "Sends each item to a check, and hears once, when every check has ended, a hung one included.",
+      "serve": ["node", "neurons/split.mjs"], "each": true, "gather": true, "within": 30000, "maxHops": 8 },
+    { "id": "check", "description": "Checks one item. Scripted.", "serve": ["node", "neurons/check.mjs"], "env": ["KANBAN_PACE"], "timeout": 4000 },
+    { "id": "report", "description": "The one answer that leaves.", "run": ["cat"] }
+  ],
+  "links": [
+    { "from": "split", "to": "check", "label": "one each" },
+    { "from": "check", "to": "split", "label": "gathered" },
+    { "from": "split", "to": "report" }
+  ]
+}
